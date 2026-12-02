@@ -86,72 +86,225 @@ This command will produce a file named like ``chimes_scan_2+3b.type_0.dat.gnuplo
 
      splot 'chimes_scan_2+3b.type_0.dat.gnuplot.2.5' u 1:2:3 w pm3d
 
+.. _tabulation:
+
 Tabulation
 *****************
 
-ChIMES interactions can be precomputed and stored in look-up tables compatible with the ChIMES_Calculator as implemented in LAMMPS. These tables can substantially speed up your ChIMES calculations by replacing on-the-fly Chebyshev expansions. Due to memory requirements, tabulation is recommended for 2- and 3-body interactions, only. A speed comparison between a normal 20-12-0 ChIMES model and the same model running with tabulation is provided in Figure 1 below.
+ChIMES-LAMMPS can replace the on-the-fly Chebyshev evaluation of ChIMES interactions with precomputed look-up tables and tensor decompositions, which can substantially speed up simulations. The 2- and 3-body interactions are tabulated on distance grids. The 4-body interaction, whose coefficient tensor makes grid tables of the full energy too large, is accelerated with tensor decompositions (CPD or SVD) that split it into products of low-dimensional factors, and with subgraph reuse, which shares work between quadruplets that have three atoms in common.
+
+Tabulation is enabled when LAMMPS is compiled (see :ref:`tab_build`) and is then requested per interaction in the parameter file, so interactions without tables are still evaluated from their Chebyshev polynomials. The available methods are:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 12 50 38
+
+   * - Interaction
+     - Method
+     - Requested by
+   * - 2-body
+     - Energy and force tables on a 1D distance grid
+     - ``TABULATED`` tag on the ``PAIRTYPE PARAMS:`` line
+   * - 3-body
+     - Energy and force tables on a 3D distance grid, tricubic interpolation
+     - ``TABULATED`` tag on the triplet ``INDEX:`` line
+   * - 4-body
+     - CPD-Poly: canonical polyadic decomposition, factors evaluated from their polynomials
+     - ``4B CP DIRECT:`` block
+   * - 4-body
+     - CPD-Tab: CPD with the factors tabulated on 1D grids, cubic Hermite interpolation
+     - ``4B CP TABLES:`` block
+   * - 4-body
+     - SVD-3|3: singular value decomposition into two 3-distance tables, multilinear interpolation
+     - ``4B SVD3X3 TABLES:`` block
+   * - 4-body
+     - SVD-4|2: singular value decomposition into a 4-distance and a 2-distance table, multilinear interpolation
+     - ``4B SVD4X2 TABLES:`` block
+   * - 4-body
+     - Subgraph reuse (SGR): the triplet-side contraction is computed once per triplet and reused for every fourth atom
+     - Compile flag ``-DCHIMES_SUBGRAPH_REUSE``
+
+A speed comparison between a 20-12-0 ChIMES model and the same model with tabulated 2- and 3-body interactions is shown in Figure 1.
 
 .. figure:: tabulation_speed.png
    :align: center
    :width: 60%
 
-   Speed comparison between a 20-12-0 model to the same model running tabulated, both models have a cutoff of 6 Angstroms for both 2 and 3 body interactions. This test was performed on 216 atoms of cubic diamond crystaline silicon at 800 K and 2.33 gcc. The simulation was performed using 1, 9480 Xeon Max cpu.
+   Speed comparison between a 20-12-0 model and the same model running tabulated. Both models have a cutoff of 6 Angstroms for the 2- and 3-body interactions. This test was performed on 216 atoms of cubic diamond crystalline silicon at 800 K and 2.33 g/cc, using one Intel Xeon CPU Max 9480.
 
-To use this capability, one must generate the tabulation files and update the parameter file to point to these tabulation files. Instructions for doing so are given below:
+.. _tab_build:
 
-Input
-^^^^^^^^^
+Building LAMMPS with tabulation
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-A utility for tabulating a ChIMES potential energy surface 2- and 3-body interactions is available in ``utils/tabulator``. To use this utility, use the same ``config.py`` file described for the PES generator.
+Tables are only read by a ChIMES-LAMMPS executable compiled with the ``TABULATION`` flag. From ``etc/lmp``, run one of:
 
-Note: The PES generator uses the chimes_calculator. This means that (1) if penalty parameters are *not* explicitlly defined in the parameter file, the calculator will introduce default values during the tabulation; (2) if penalty parameters are explicitly defined and *both* the prefactor :math:`A_{p}` or kick-in distance :math:`d_{p}` are non-zero, the user-defined penalty will be introduced during the tabulation; (3) if penalty parameters are explicitly defined and either the prefactor :math:`A_{p}` or kick-in distance:math:`d_{p}` are zero, no contribution from the penalty function will enter into the tabulation. 
+.. code-block:: bash
 
-Output
-^^^^^^^^^
+    ./install.sh TABULATION         # 2-/3-body tables and 4-body decompositions
+    ./install.sh TABULATION_PROF    # as TABULATION, plus 4-body subgraph reuse
+    ./install.sh BOTH               # two executables: TABULATION, and TABULATION with profiling
 
-All *n*-body scans will produce output scan files named like ``chimes_scan_<n>b.type_<index>.dat.energy`` or ``chimes_scan_<n>b.type_<index>.dat.force``, where <n> is the bodiedness, and <index> is the ``PAIRTYPES`` or ``TRIPTYPES`` index. All units match units used in the PES Generator.
+``TABULATION`` and ``TABULATION_PROF`` produce ``exe/lmp_mpi_chimes``. ``BOTH`` produces ``exe/lmp_mpi_chimes_tabulation`` and ``exe/lmp_mpi_chimes_tabulation_prof`` (profiling report every 10 steps).
 
-The first line in each output file provides a comment listing the number of tabulated points, this should be roughly :math:`\frac{\text{max} - \text{min}}{\text{stepsize}_{2B}}` for 2b and :math:`\left( \frac{\text{max} - \text{min}}{\text{stepsize}_{3B}} \right)^3` for 3b. Following, each line provides the *ij* (and if appropriate, *ik* and *jk* distances, respectively) and the corresponding cluster energy or force. 
+These options set the compile flags below. To combine the flags differently, add them to ``CCFLAGS`` in ``etc/lmp/etc/Makefile.mpi_chimes`` (or the makefile for your host, e.g. ``Makefile.mpi_chimes.UT-TACC``) and run ``./install.sh`` without options.
 
-Running simulations
+.. list-table::
+   :header-rows: 1
+   :widths: 35 65
+
+   * - Flag
+     - Effect
+   * - ``-DTABULATION``
+     - Reads the 2- and 3-body tables and the 4-body decompositions requested in the parameter file.
+   * - ``-DCHIMES_SUBGRAPH_REUSE``
+     - Enables 4-body subgraph reuse (see :ref:`tab_sgr`).
+   * - ``-DCHIMES_PROFILE``
+     - Prints a timing breakdown of ``pair_style chimesFF`` by body order (see :ref:`tab_profile`).
+   * - ``-DCHIMES_PROFILE_FINE``
+     - As ``-DCHIMES_PROFILE``, and also splits each body order into its stages.
+   * - ``-DCHIMES_PROFILE_EVERY=N``
+     - Profiling report interval in timesteps (default 100).
+
+2- and 3-body tables
 ^^^^^^^^^^^^^^^^^^^^
 
-In order to use tabulated models in ChIMES-LAMMPS simulations, the parameter file (e.g., params.txt) must be updated to reference them. To do so:
+**Generating the tables.** The tabulator in ``util/tabulator`` generates 2- and 3-body tables from a ChIMES parameter file. It uses the same ``config.py`` as the PES generator (see above): ``PAIRTYPES``, ``PAIRSTART``, ``PAIRSTOP`` and ``PAIRSTEP`` set the 2-body grids, and ``TRIPTYPES``, ``TRIPSTART``, ``TRIPSTOP`` and ``TRIPSTEP`` the 3-body grids. Each 3-body grid uses the same start, stop and step for all three distances. In the directory that contains ``config.py``, run:
 
-Modify sections that look like:
+.. code-block:: bash
+
+    python3 /path/to/your/chimes_calculator/repository/util/tabulator/tabulator.py
+
+The table size grows as :math:`(\text{max} - \text{min})/\text{step}` for the 2-body and as its cube for the 3-body interactions, so the 3-body step should not be too small. Steps of about 0.001 Angstrom for the 2-body and 0.05 Angstrom for the 3-body tables work well. At 0.05 Angstrom a 3-body table takes tens of megabytes.
+
+The tables are computed with the ChIMES calculator, so they include the penalty function as the calculator applies it, which is what ChIMES-LAMMPS expects: (1) if penalty parameters are *not* explicitly defined in the parameter file, the calculator's default penalty is included; (2) if penalty parameters are explicitly defined and both the prefactor :math:`A_{p}` and the kick-in distance :math:`d_{p}` are non-zero, the user-defined penalty is included; (3) if penalty parameters are explicitly defined and either :math:`A_{p}` or :math:`d_{p}` is zero, no penalty is included.
+
+**Output.** For each interaction type the tabulator writes ``chimes_scan_<n>b.type_<index>.dat.energy`` and ``chimes_scan_<n>b.type_<index>.dat.force``, where ``<n>`` is the bodiedness and ``<index>`` the ``PAIRTYPES`` or ``TRIPTYPES`` index. The first line of each file gives the number of tabulated points. Each following line gives the *ij* distance (and, for 3-body tables, the *ik* and *jk* distances) followed by the cluster energy or forces. Units match those of the PES generator.
+
+**Using the tables.** Add a ``TABULATED`` tag and the table name (without the ``.energy``/``.force`` extension) to each pair type and triplet type that should use a table. Change, e.g.:
 
 .. code-block:: text
-
-    PAIR CHEBYSHEV PARAMS 
 
     PAIRTYPE PARAMS: 0 H H
-
-
-To read, e.g.:
-
-.. code-block:: text
-
-    PAIR CHEBYSHEV PARAMS 
-
-    PAIRTYPE PARAMS: 0 H H TABULATED ./chimes_scan_2b.type_0.dat
-
-This will need to be done for each pair type.
-
-For 3b interactions text such as: 
-
-.. code-block:: text
 
     TRIPLETTYPE PARAMS:
         INDEX: 0 ATOMS: H H H
 
-modify such that they read: 
+to:
 
 .. code-block:: text
 
-    TRIPLETTYPE PARAMS:
-        INDEX: 0 ATOMS: H H H TABULATED ./chimes_scan_3b.type_0.dat
+    PAIRTYPE PARAMS: 0 H H TABULATED chimes_scan_2b.type_0.dat
 
-Due to memory requirements, tabulation is only supported in ChIMES-LAMMPS for 2- and 3-body interactions.
+    TRIPLETTYPE PARAMS:
+        INDEX: 0 ATOMS: H H H TABULATED chimes_scan_3b.type_0.dat
+
+.. Note ::
+
+    The name after ``TABULATED`` is appended directly to the directory part of the parameter file path given in ``pair_coeff``, without a separator. With ``pair_coeff * * params.txt``, write ``TABULATED chimes_scan_2b.type_0.dat``. With ``pair_coeff * * ./params.txt`` or a full path, start the name with ``/``, e.g. ``TABULATED /chimes_scan_2b.type_0.dat``.
+
+An example is provided in ``etc/lmp/tests/example-tabulate``.
+
+4-body tensor decompositions
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+**Background.** The 4-body energy of a cluster *ijkl* is a sum over the coefficient tensor of products of six pair functions,
+
+.. math::
+
+    E_{ijkl} = \sum_{abcdef} c_{abcdef}\, G_a(r_{ij})\, G_b(r_{ik})\, G_c(r_{il})\, G_d(r_{jk})\, G_e(r_{jl})\, G_f(r_{kl}),
+
+where :math:`G_n(r) = f_c(r)\, T_n(s(r))` combines the cutoff function and the Chebyshev polynomials. Evaluating this sum directly for every quadruplet dominates the cost of ChIMES models with a 4-body term. The decompositions below factor :math:`c` so that the sum separates into terms that each depend on only a few distances:
+
+* **CPD** writes :math:`c` as a sum of :math:`R` rank-1 terms, :math:`c_{abcdef} \approx \sum_q A^{(1)}_{aq} \cdots A^{(6)}_{fq}`, so that :math:`E_{ijkl} = \sum_q \prod_{m=1}^{6} X_{m,q}(r_m)` with one-dimensional factor functions :math:`X_{m,q}(r) = \sum_n A^{(m)}_{nq} G_n(r)`. CPD-Poly evaluates the factor functions from their polynomials; CPD-Tab interpolates them from 1D tables (cubic Hermite). The tables need little memory and their speed is insensitive to the grid spacing.
+* **SVD-3|3** reshapes :math:`c` into a matrix with the triplet distances (*ij*, *ik*, *jk*) as rows and the fourth-atom distances (*il*, *jl*, *kl*) as columns, so that :math:`E_{ijkl} = \sum_p X_p(r_{ij}, r_{ik}, r_{jk})\, Y_p(r_{il}, r_{jl}, r_{kl})`. Both factors are tabulated on 3D grids (multilinear interpolation). The split matches the triplet structure used by subgraph reuse.
+* **SVD-4|2** splits the distances as (*ij*, *ik*, *il*, *jk*) | (*jl*, *kl*), with a 4D and a 2D table. Its rank is much smaller than for the 3|3 split, but its tables need considerably more memory, and it cannot use subgraph reuse.
+
+For multi-element models the six pair slots are ordered canonically by pair type; the ``.meta`` files record this mapping. Only one 4-body method is used in a run. If the parameter file has several 4-body blocks, the precedence is ``4B CP DIRECT`` > ``4B CP TABLES`` > ``4B SVD4X2 TABLES`` > ``4B SVD3X3 TABLES``. Quadruplet types without a decomposition in the block used are evaluated from their polynomials.
+
+**Generating CPD files.** ``util/4B_files/CPD_New/chimes_cpd.py`` decomposes every 4-body interaction in a parameter file, chooses the CP rank automatically, writes the factor files and tables, and writes ready-to-run parameter files:
+
+.. code-block:: bash
+
+    python3 /path/to/your/chimes_calculator/repository/util/4B_files/CPD_New/chimes_cpd.py params.txt --4b tables,direct
+
+This writes ``params.4b-cp.txt`` (CPD-Tab) and ``params.4b-cpdirect.txt`` (CPD-Poly) to ``params_cpd/``, with the tables, the factors (``.npz``) and a JSON report in ``params_cpd/params.cptab/``. Useful options:
+
+* ``--4b tables``, ``--4b direct``, or ``--4b tables,direct``: which parameter files to write (the decomposition is done once).
+* ``--h4 H`` or ``--density N``: table spacing in Angstrom (default 0.005) or table points per Angstrom; ``--auto-h`` halves the spacing until the tabulated force error is below ``--ftol``.
+* ``--tol``, ``--ftol``, ``--ftol-cp``: target relative errors of the coefficient tensor, the tabulated forces and the exact CP forces.
+* ``--workers``, ``--threads``, ``--mem``: parallel workers, CPU cores and memory for large tensors.
+* ``--dry-run``: print the cutoffs and CP rank estimates without decomposing.
+* ``--2b keep`` (default) or ``--2b direct``: keep or drop the 2-body ``TABULATED`` tags. 3-body interactions are left as in the input file.
+
+Run ``chimes_cpd.py --help`` for the full list. Large 4-body tensors (order 5 and above) can take a long time to decompose; the script logs its progress. The scripts need only NumPy.
+
+**Generating SVD tables.** ``util/4B_files/SVD-SGR-3x3.py`` (SVD-3|3) and ``util/4B_files/SVD-4x2.py`` (SVD-4|2) read a ``config.py`` in the working directory, e.g.:
+
+.. code-block:: python
+
+    PARAM_FILE = "params.txt"   # ChIMES parameter file
+    QUADTYPES  = [0]            # 4-body type indices to decompose (number after "INDEX:" under QUADRUPLETYPE PARAMS)
+    QUADSTART  = [1.55]         # smallest tabulated distance per type (the inner cutoff)
+    QUADSTOP   = [5.0]          # largest tabulated distance per type (the 4-body outer cutoff)
+    QUADSTEP   = [0.15]         # grid spacing per type
+    SVD_TRUNC_TOL = 1.0e-8      # optional: target relative error of the coefficient tensor; or fix the rank with SVD_RANK / SVD_RANKS
+    NPROCS = 8                  # optional: worker processes
+
+``util/4B_files/make_config.py``, run in a directory containing ``params.txt``, prints ``QUADTYPES``, ``QUADSTART`` and ``QUADSTOP`` lines read from the parameter file's 4-body cutoffs; check them before use. Then run, in the same directory:
+
+.. code-block:: bash
+
+    python3 /path/to/your/chimes_calculator/repository/util/4B_files/SVD-SGR-3x3.py   # or SVD-4x2.py
+
+Each script writes ``chimes_scan_4b_svd3x3.type_<index>.left.dat``, ``.right.dat`` and ``.meta`` (``svd4x2`` for SVD-4|2) for every 4-body type in ``QUADTYPES``. SVD table memory grows with the cube (3|3) or fourth power (4|2) of the number of grid points per distance and with the rank, so these tables use coarse grids. A spacing of about 0.15 Angstrom (25 points over the 4-body range) works well.
+
+``util/4B_files`` also contains ``Tab_CPD.py``, an earlier ``config.py``-based CPD tabulator, and ``TabNPZ_to_Direct.py``, which converts a CP ``.factors.npz`` file and its ``.meta`` file into a ``4B CP DIRECT`` factor file. ``chimes_cpd.py`` covers both.
+
+**Using the decompositions.** Add one block, before ``ENDFILE``, to a parameter file that keeps its 4-body section unchanged. Each line of a block names a 4-body type index (the number after ``INDEX:`` under ``QUADRUPLETYPE PARAMS``) and its files; file names are relative to the parameter file's directory:
+
+.. code-block:: text
+
+    4B CP DIRECT: 1
+    0 chimes_4b_cp_direct.type_0.rank_10.dat
+
+    4B CP TABLES: 1
+    0 chimes_4b_cp.type_0.rank_10.slot0.dat chimes_4b_cp.type_0.rank_10.slot1.dat chimes_4b_cp.type_0.rank_10.slot2.dat chimes_4b_cp.type_0.rank_10.slot3.dat chimes_4b_cp.type_0.rank_10.slot4.dat chimes_4b_cp.type_0.rank_10.slot5.dat chimes_4b_cp.type_0.rank_10.meta
+
+    4B SVD3X3 TABLES: 1
+    0 chimes_scan_4b_svd3x3.type_0.left.dat chimes_scan_4b_svd3x3.type_0.right.dat chimes_scan_4b_svd3x3.type_0.meta
+
+    4B SVD4X2 TABLES: 1
+    0 chimes_scan_4b_svd4x2.type_0.left.dat chimes_scan_4b_svd4x2.type_0.right.dat chimes_scan_4b_svd4x2.type_0.meta
+
+The number after the colon is the number of lines that follow. A ``4B CP TABLES`` line lists the six slot tables in slot order followed by the ``.meta`` file. ``chimes_cpd.py`` writes the CPD blocks itself. Use one 4-body block per run; the 2- and 3-body interactions are usually tabulated as well.
+
+.. _tab_sgr:
+
+Subgraph reuse
+^^^^^^^^^^^^^^
+
+For a fixed triplet *ijk*, every quadruplet *ijkl* shares the distances :math:`r_{ij}`, :math:`r_{ik}` and :math:`r_{jk}`. With subgraph reuse, the contraction of the 4-body interaction over these three distances (:math:`B_{ijk}`; for CPD and SVD-3|3, the triplet-side factors) is computed once per triplet and type of the fourth atom, and reused for every fourth atom *l*, which then only adds its :math:`r_{il}`, :math:`r_{jl}` and :math:`r_{kl}` terms.
+
+Subgraph reuse is enabled by compiling with ``-DCHIMES_SUBGRAPH_REUSE`` (``./install.sh TABULATION_PROF``) and applies to the polynomial 4-body interaction, CPD-Poly, CPD-Tab and SVD-3|3; SVD-4|2 quadruplets are evaluated without it. It rearranges the sums without approximation, so results agree with a build without it to round-off. On timesteps on which fingerprints are written (``pair_style chimesFF fingerprint N``), every quadruplet is evaluated directly so that its distances are recorded.
+
+Choosing a 4-body method
+^^^^^^^^^^^^^^^^^^^^^^^^
+
+Which method is fastest depends on the 4-body polynomial order and on the hardware:
+
+* At low 4-body order (e.g. 2), most of the gain comes from tabulating the 2- and 3-body interactions and adding subgraph reuse; the 4-body decompositions add little beyond that.
+* As the 4-body order increases, the 4-body term dominates the cost and the decompositions pay off. The SVD methods are the fastest at high order; SVD-4|2 is slightly faster than SVD-3|3 at the highest orders, but needs several times more memory.
+* The CPD methods are slower than the SVD methods on CPU but need much less memory (1D tables), which makes them attractive where memory or memory bandwidth is limited.
+
+The speedups of all 4-body methods grow with the number of neighbors per atom. Check the accuracy of a decomposition (e.g. energies and forces on a few configurations against the untabulated model) before production use.
+
+.. _tab_profile:
+
+Profiling
+^^^^^^^^^
+
+Executables compiled with ``-DCHIMES_PROFILE`` (e.g. ``exe/lmp_mpi_chimes_tabulation_prof`` from ``./install.sh BOTH``) print a timing report of ``pair_style chimesFF`` every ``CHIMES_PROFILE_EVERY`` timesteps. The report splits the time by body order (1-, 2-, 3- and 4-body, many-body neighbor list build, overhead) and lists the number of clusters evaluated, the time per cluster, the share of clusters with non-zero energy and the load imbalance between MPI ranks. With subgraph reuse it also reports the number of triplet groups and the share of quadruplets evaluated through reuse. ``-DCHIMES_PROFILE_FINE`` further splits each body order into its stages (distances, evaluation, force and tally); because it reads the timer once per cluster, it inflates the cost of cheap clusters, and the ``tmr%`` column estimates by how much.
 
 ChIMES Fingerprint Generator
 ****************************
