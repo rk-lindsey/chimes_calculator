@@ -14,7 +14,7 @@
 # Note that additional arguments can be specified, i.e.:
 #
 #   ./install.sh FINGERPRINT or TABULATION, currently only 1 or the other are possible.
-#   ./install.sh TABULATION_PROF builds with TABULATION and the ChIMES pair cache.
+#   ./install.sh TABULATION_PROF builds with TABULATION and 4-body subgraph reuse (-DCHIMES_SUBGRAPH_REUSE).
 #   ./install.sh BOTH builds lmp_mpi_chimes_tabulation and lmp_mpi_chimes_tabulation_prof (with profiling).
 
 echo ""
@@ -33,8 +33,8 @@ if [[ "$1" == "TABULATION" ]]; then
     TAB_FLAG="-DTABULATION"
     echo "Enabling TABULATION compilation flag for ChIMES files"
 elif [[ "$1" == "TABULATION_PROF" ]]; then
-    TAB_FLAG="-DTABULATION -DCHIMES_PAIR_CACHE"
-    echo "Enabling TABULATION and CHIMES_PAIR_CACHE compilation flags for ChIMES files"
+    TAB_FLAG="-DTABULATION -DCHIMES_SUBGRAPH_REUSE"
+    echo "Enabling TABULATION and CHIMES_SUBGRAPH_REUSE compilation flags for ChIMES files"
 elif [[ "$1" == "BOTH" ]]; then
     TAB_FLAG="-DTABULATION"
     DO_BOTH=1

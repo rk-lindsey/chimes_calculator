@@ -24,26 +24,6 @@ PairStyle(chimesFF,PairCHIMES); // PairStyle(key, class)
 #ifndef LMP_PAIR_CHIMES_H
 #define LMP_PAIR_CHIMES_H
 
-// Build options of the 3B/4B pair reuse (see pair_chimes.cpp).  Decided here, in the header
-// every file that uses PairCHIMES includes, so the class layout is the same everywhere.
-//   -DTABULATION             pair reuse on (cluster lists, seed triangles, exact 3B pair-matrix
-//                            contraction, hashed ownership, 2B pair loop)
-//   -DCHIMES_PAIR_CACHE      also keep the per-step pair cache: each pair function evaluated once
-//                            per step and shared by all clusters (faster, more memory)
-//   -DCHIMES_PAIR_REUSE      the former option name; same as -DCHIMES_PAIR_CACHE
-//   -DCHIMES_NO_PAIR_REUSE   no pair reuse: clusters evaluated one at a time, as originally
-#if defined(CHIMES_PAIR_REUSE) && !defined(CHIMES_PAIR_CACHE)
-#define CHIMES_PAIR_CACHE
-#endif
-
-#if defined(TABULATION) && !defined(CHIMES_NO_PAIR_REUSE)
-#ifndef CHIMES_PAIR_REUSE
-#define CHIMES_PAIR_REUSE
-#endif
-#else
-#undef CHIMES_PAIR_REUSE
-#undef CHIMES_PAIR_CACHE
-#endif
 
 #include "pair.h"
 
@@ -90,6 +70,11 @@ namespace LAMMPS_NS
 			
 			std::vector<std::vector<int> > neighborlist_3mers;	// custom neighbor list; neighborlist_Xmers[cluster idx][atom in cluster idx]
 			std::vector<std::vector<int> > neighborlist_4mers;
+#ifdef CHIMES_SUBGRAPH_REUSE
+			std::vector<std::pair<int,int> > neighborlist_4mer_groups;	// [begin, end) of the neighborlist_4mers entries sharing a triplet
+			std::vector<chimesFF::chimes4BTripletReuseTmp> reuse_pool;	// subgraph reuse: B_ijk per type of the fourth atom
+			std::vector<int> reuse_state;								// per type of the fourth atom: -1 not prepared, 0 direct, 1 reuse
+#endif
             
             // Prepare files necessary for ChIMES fitting 
             
@@ -120,7 +105,6 @@ namespace LAMMPS_NS
 
 			std::vector <int> tmp_3mer;
 			std::vector <int> tmp_4mer;	
-        std::vector <int> mb_short;   // per-atom 3B candidates while building the 3-mer list
 			
 			// Constructor/Deconstructor
 			
@@ -137,147 +121,15 @@ namespace LAMMPS_NS
 			double init_one(int i, int j);	
 			void   compute(int eflag, int vflag);
 			void   build_mb_neighlists();
+#ifdef TABULATION
+			bool   eval_4B_tab(std::vector<double> & stensor, chimes4BTmp & tmp, double & energy);
+#endif
+#ifdef CHIMES_SUBGRAPH_REUSE
+			void   compute_4B_sgr(std::vector<double> & stensor, chimes4BTmp & tmp);
+#endif
 		    inline double get_dist(int i, int j, double* dr);
 		    inline double get_dist(int i, int j);
 			void   set_chimes_type();
-
-#ifdef CHIMES_PAIR_REUSE
-        // ---------------------------------------------------------------------
-        // Pair + triplet subgraph reuse (on with -DTABULATION), see pair_chimes.cpp.
-        // Cluster lists are built when the neighbor list is rebuilt; every step
-        // then forms each 4B seed triangle's product once and only the
-        // fourth-atom side per quadruplet, and each exact 3B group's
-        // pair-contracted coefficient matrix once.  With -DCHIMES_PAIR_CACHE each
-        // pair's functions (4B CP rank terms or exact 3B/4B polynomials) are also
-        // evaluated once per step; without it, once per cluster that uses them.
-        // The members are the same with and without the cache.
-        // ---------------------------------------------------------------------
-
-        bool reuse_greedy;   // pair_style keyword greedy_seeds: double-sweep seed choice
-        int  reuse_block;    // pair_style keyword reuse_block N: rank terms per pass
-        double reuse_skin;   // pair_style keyword mb_skin X: padding of the cluster lists (< 0: default)
-        bool reuse_active;   // cluster lists are built and used for 3B/4B
-        bool reuse_3b;       // 3B evaluated through the pair cache (exact polynomial)
-        bool reuse_4b;       // 4B evaluated through the pair cache (4B CP model); otherwise per cluster
-        bool reuse_warned;
-        bool reuse_mixed4;   // 4B types without a CP model stay per cluster, the others are cached
-        std::vector<char> ru_cache4_type;   // per 4B type combination: 1 = handled by the pair cache
-        int  ru_block;       // rank terms per pass actually used
-        int  ru_rank_max;    // largest CP rank among the cached tables
-
-        struct ReuseTrip     // one exact 3B triplet, atoms in runtime order
-        {
-            int atom[3];
-            int pid[3];      // runtime pairs 0 = ij, 1 = ik, 2 = jk
-            int ent[3];      // cache entry of each canonical slot
-            int c2r[3];      // canonical slot -> runtime pair
-            int rank;
-            int mslot;       // slot of the group's (first contracted) pair
-            bool inner;      // every pair stays inside its cutoff until the next list build
-        };
-
-        struct ReuseSeed     // seed triangle A0 A1 A2, shared by quadruplets A0 A1 A2 A3
-        {
-            int atom[3];
-            int pid[3];      // runtime pairs 0 (A0A1), 1 (A0A2), 3 (A1A2)
-            int ent[3];      // cache entries of those pairs
-            int cls;         // exact 4B: class (3|3 coefficient matrix in runtime order); -1: CP
-            int rank;
-            int quad_begin;
-            int quad_inner;  // quads [quad_begin, quad_inner) are inner (no per-step check)
-            int quad_end;
-            bool inner;      // the seed's three pairs are inner
-        };
-
-        struct ReuseQuad
-        {
-            int l;           // fourth atom A3
-            int pid[3];      // runtime pairs 2, 4, 5
-            int ent[3];
-            bool inner;      // its three fourth-atom pairs are inner
-        };
-
-        struct ReuseX3Group  // exact 3B triplets that share the pair contracted first
-        {
-            int ent;         // cache entry of that pair
-            int cls;         // contraction class (coefficient tensor with that slot first)
-            int trip_begin;
-            int trip_inner;  // triplets [trip_begin, trip_inner) are inner
-            int trip_end;
-        };
-
-        std::vector<int> rp_a, rp_b;              // pairs used by the 3B/4B clusters (rp_a < rp_b)
-        std::vector<double> rp_r, rp_dr, rp_fs;   // per step: distance, x[b]-x[a], summed force scalar
-
-        std::vector<int> re_pair, re_table, re_ptype, re_rank;   // pair-cache entries (pair, CP table, cluster cutoff)
-        std::vector<double> re_rc;                // cluster cutoff of the entry's pair
-        std::vector<double> re_val;               // pair cache: per step, used entries packed: X at [slot*2*ru_block], dX/dr after it
-
-        // Cluster lists are padded by ru_pad and rebuilt at neighbor-list builds and whenever an
-        // atom has moved more than ru_pad/2 since the last build (own displacement check).  A
-        // cluster whose pairs were all at least ru_pad inside their cutoffs at the build is
-        // "inner": it stays inside until the next build and is never checked per step.
-        double ru_pad;                            // padding of the current lists
-        bool   ru_mid_ok;                         // lists may be rebuilt between neighbor-list builds
-        int    ru_nbuild, ru_nmid;                // list builds, of which between neighbor-list builds
-        std::vector<double> ru_xhold;             // positions (local + ghost) at the last build
-        size_t ru_npair_prev;                     // largest pair count of a build so far (hash table size)
-        std::vector<unsigned char> re_always;     // entry used by an inner cluster: always needed
-
-        struct ShortNeigh                         // per-atom many-body neighbor list entry
-        {
-            int atom;
-            int pid;                              // pair id, assigned on first use
-            unsigned long long key;   // ownership key of the atom (owner_key)
-            int ct;                   // ChIMES type of the atom
-            double r;
-        };
-        std::vector<int> sl_start;                // local atom i: entries [sl_start[i], sl_start[i+1])
-        std::vector<ShortNeigh> sl_list;
-
-        std::vector<ReuseSeed> ru_seed;
-        std::vector<ReuseQuad> ru_quad;
-
-        // Exact 3B: triplets (canonical slot = parameter slot) grouped by contracted pair
-        std::vector<ReuseTrip> ru_trip3x;
-        std::vector<ReuseX3Group> ru_x3group;
-        int x3_rank;                              // N of the exact 3B: largest 3B power + 1 (0: no exact 3B)
-        int x3_ntab_cp;                           // table ids >= this are exact pair-function specs
-        std::vector<int> x3_spec_ptype;           // per spec: pair type, inner and outer cutoff, basis size
-        std::vector<double> x3_spec_rin, x3_spec_rout;
-        std::vector<int> x3_spec_n;
-
-        // Exact 4B (parameter-file coefficients), through the 4B seeds.
-        // ru_seed[0, ru_nseed_cp) are CP seeds, the rest exact 4B seeds sorted by (entry of
-        // pair A0A1, class): a run of them is a group whose pair A0A1 is contracted once.
-        int x4_rank;                              // N of the exact 4B: largest 4B power + 1 (0: none)
-        int ru_nseed_cp;
-        int ru_nx4_group;                         // groups at the last build (for the message)
-        std::vector<std::vector<double>> x4_cls_mat;   // per class and first seed pair: M[a][b c][d e f], N^6
-        std::vector<std::vector<double>> x4_cls_matT;  // the same as M[a][d e f][b c] (seed gradients)
-        std::vector<double> ru_x4_work;           // exact 4B scratch
-        std::vector<std::vector<double>> x3_cls_tensor;   // per class: R[x][a][b], N^3 values
-
-        // Per step: clusters inside the true cutoffs and the cache entries they use
-        std::vector<int> vs_list, vs_qbeg;        // valid seeds, start of their quads in vq_list
-        std::vector<int> vq_list;                 // valid quadruplets, grouped by seed
-        std::vector<int> vg_list, vg_tbeg;        // exact 3B groups with valid triplets, start in vx_list
-        std::vector<int> vx_list;                 // valid exact 3B triplets, grouped
-        std::vector<int> re_need;                 // entries used this step
-        std::vector<int> re_slot;                 // their position in the packed cache
-        std::vector<unsigned char> re_ok;         // entry's pair is inside the cluster cutoff
-        std::vector<unsigned char> re_used;       // entry is used by a selected cluster
-
-        std::vector<double> ru_seed_acc, ru_quad_acc;   // sums over rank passes (valid clusters)
-        std::vector<double> ru_x3_acc;            // exact 3B: E and dE/dr per valid triplet
-        std::vector<double> ru_scratch;           // seed products; without the cache also the pair functions of 3 entries
-        std::vector<double> ru_x3_mat;            // exact 3B: M, dM and the work arrays of a batch of triplets
-
-        void build_reuse_lists();
-        bool reuse_lists_stale();
-        void compute_mb_reuse();
-        void compute_2b_fast(chimes2BTmp &tmp);   // 2B pair loop on chimesFF::eval_2B
-#endif
 
 			// Functions I haven't worked on 
 						
