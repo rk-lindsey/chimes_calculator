@@ -134,9 +134,7 @@ fi
 
 cd build/${lammps}/src
 make yes-manybody
-make yes-SHOCK
 make yes-extra-pair
-make yes-extra-fix    # fix ti/spring (Frenkel-Ladd thermodynamic integration)
 make -j 4 mpi_chimes
 cd -
 

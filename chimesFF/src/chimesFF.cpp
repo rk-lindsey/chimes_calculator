@@ -15,7 +15,6 @@
 #include<algorithm>
 #include<cmath>
 #include<map>
-#include<tuple>
 
 using namespace std;
 
@@ -1534,16 +1533,6 @@ void chimesFF::read_parameters(string paramfile)
         
         for(int i=0; i<nquads; i++) 
         {
-            // Every quadruplet type counted in ATOM PAIR QUADRUPLETS must be defined under
-            // QUADRUPLETYPE PARAMS (4 atoms, 6 pairs); its cutoffs cannot be set otherwise
-            if ((int)quad_params_atm_chems[i].size() < 4 || (int)quad_params_pair_typs[i].size() < 6)
-            {
-                cout << "chimesFF: " << "ERROR: Quadruplet type " << i << " is not fully defined in the parameter file: expected 4 atom types and 6 pair types under QUADRUPLETYPE PARAMS, found "
-                     << quad_params_atm_chems[i].size() << " and " << quad_params_pair_typs[i].size() << endl;
-                cout << "chimesFF: " << "       Check that ATOM PAIR QUADRUPLETS matches the QUADRUPLETYPE PARAMS entries" << endl;
-                exit(0);
-            }
-
             // Figure out the atom type index for each atom in the quadruplet type 
                         
             atmtyp_1 = distance(atmtyps.begin(), find(atmtyps.begin(), atmtyps.end(), quad_params_atm_chems[i][0]));    
@@ -1627,25 +1616,10 @@ void chimesFF::read_parameters(string paramfile)
                         
                         split_line(line, tmp_str_items);
                         
-                        // Each line starts with a quadruplet name (e.g. CCCCCOCCCOCO); look up the
-                        // quadruplet type it belongs to via QUADMAPS (name -> type index), so that
-                        // the six cutoffs on the line can be assigned to that type's pair slots
-                        auto it = find(atom_typ_quad_map.begin(), atom_typ_quad_map.end(), tmp_str_items[0]);
-
-                        if (it == atom_typ_quad_map.end())
-                        {
-                            cout << "chimesFF: " << "ERROR: SPECIAL 4B S_MAXIM entry " << tmp_str_items[0] << " does not match any quadruplet name under QUADMAPS" << endl;
-                            exit(0);
-                        }
-
-                        tmp_int = atom_idx_quad_map[distance(atom_typ_quad_map.begin(), it)];
-
-                        if (tmp_int < 0 || tmp_int >= nquads)
-                        {
-                            cout << "chimesFF: " << "ERROR: SPECIAL 4B S_MAXIM entry " << tmp_str_items[0] << " maps to quadruplet type " << tmp_int
-                                 << ", which is not one of the " << nquads << " quadruplet types in the parameter file" << endl;
-                            exit(0);
-                        }
+                        // The first column is the quadruplet name (e.g. CCCCCOCCCOCO). Find its position
+                        // in atom_typ_quad_map and take the quadruplet type index stored at the same
+                        // position in atom_idx_quad_map; the six cutoffs on the line belong to that type.
+                        tmp_int = atom_idx_quad_map[distance(atom_typ_quad_map.begin(), find(atom_typ_quad_map.begin(), atom_typ_quad_map.end(), tmp_str_items[0]))];
 
                         pair_name[0] = tmp_str_items[1];
                         pair_name[1] = tmp_str_items[2];
@@ -1729,25 +1703,10 @@ void chimesFF::read_parameters(string paramfile)
                         
                         split_line(line, tmp_str_items);
                         
-                        // Each line starts with a quadruplet name (e.g. CCCCCOCCCOCO); look up the
-                        // quadruplet type it belongs to via QUADMAPS (name -> type index), so that
-                        // the six cutoffs on the line can be assigned to that type's pair slots
-                        auto it = find(atom_typ_quad_map.begin(), atom_typ_quad_map.end(), tmp_str_items[0]);
-
-                        if (it == atom_typ_quad_map.end())
-                        {
-                            cout << "chimesFF: " << "ERROR: SPECIAL 4B S_MINIM entry " << tmp_str_items[0] << " does not match any quadruplet name under QUADMAPS" << endl;
-                            exit(0);
-                        }
-
-                        tmp_int = atom_idx_quad_map[distance(atom_typ_quad_map.begin(), it)];
-
-                        if (tmp_int < 0 || tmp_int >= nquads)
-                        {
-                            cout << "chimesFF: " << "ERROR: SPECIAL 4B S_MINIM entry " << tmp_str_items[0] << " maps to quadruplet type " << tmp_int
-                                 << ", which is not one of the " << nquads << " quadruplet types in the parameter file" << endl;
-                            exit(0);
-                        }
+                        // The first column is the quadruplet name (e.g. CCCCCOCCCOCO). Find its position
+                        // in atom_typ_quad_map and take the quadruplet type index stored at the same
+                        // position in atom_idx_quad_map; the six cutoffs on the line belong to that type.
+                        tmp_int = atom_idx_quad_map[distance(atom_typ_quad_map.begin(), find(atom_typ_quad_map.begin(), atom_typ_quad_map.end(), tmp_str_items[0]))];
 
                         pair_name[0] = tmp_str_items[1];
                         pair_name[1] = tmp_str_items[2];

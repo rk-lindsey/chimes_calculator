@@ -2,7 +2,7 @@
 
 # FYI, this is designed to run on SLURM and assumes at least 36 procs are available. Do not change the number of procs. Expects to be run from an interactive session. For example, if running on an LLNL machine, use something like: sxterm 1 56 60 -p pdebug -A iap, then in the window that launches, execute ./run_tests.sh 
 
-# These tests take about 15 min to run, plus about 15 min for the 4-body tabulation and subgraph reuse tests. 
+# These tests take about 15 min to run. 
 
 # Do not modify anything below this line (including NP) unless you are a developer and **really** know what you are doing!
 
@@ -240,6 +240,6 @@ failures=`wc -l */current*/compare* | awk 'BEGIN{c=0}{c+=$1}END{print c}'`
 if [ $failures -eq 0 ] ; then
 	echo "All tests passed!"
 else
-	echo "Some tests failed. See */current_output*/compare* files:"
+	echo "Some tests failed. See */current_output/compare* files:"
 	wc -l */current*/compare*
 fi	
