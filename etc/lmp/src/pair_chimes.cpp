@@ -1493,9 +1493,7 @@ void PairCHIMES::compute(int eflag, int vflag)
 
 #ifdef TABULATION
 			// Skip quadruplets with any of their six distances at or beyond the largest 4B cutoff:
-			// the list above is built with the neighbor skin, and such a quadruplet contributes
-			// exactly zero, so it is not evaluated or tallied (with a 4B decomposition/table only,
-			// so that the polynomial path is unchanged)
+			// Implemented for consistency with the modified subgraph reuse neighborlist modifications
 			if (skip_4b_out && (dist_4b[0] >= maxcut_4b || dist_4b[1] >= maxcut_4b || dist_4b[2] >= maxcut_4b ||
 			                    dist_4b[3] >= maxcut_4b || dist_4b[4] >= maxcut_4b || dist_4b[5] >= maxcut_4b))
 				continue;
