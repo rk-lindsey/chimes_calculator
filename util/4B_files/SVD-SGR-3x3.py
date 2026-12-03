@@ -80,6 +80,26 @@ def get_config_indexed_value(obj, idx):
     return obj
 
 
+def uniform_grid(start, stop, step):
+    """Grid from start to stop, both included, with uniform spacing <= step.
+
+    chimesFF reads the tables as uniform grids (spacing from the first two points), so
+    the last point must lie at start + (n - 1) * spacing.  If (stop - start) is not a whole
+    number of steps, the spacing is reduced to (stop - start) / n_steps.
+    """
+    if step <= 0.0 or stop <= start:
+        raise RuntimeError(f"Invalid grid: start {start}, stop {stop}, step {step}")
+
+    nsteps = max(1, int(math.ceil((stop - start) / step - 1.0e-9)))
+    grid = np.linspace(start, stop, nsteps + 1)
+
+    if abs((grid[1] - grid[0]) - step) > 1.0e-12 * max(1.0, step):
+        print(f"  Note: (QUADSTOP - QUADSTART) is not a whole number of QUADSTEP; "
+              f"using {nsteps} steps of {grid[1] - grid[0]:.6f} A instead of {step:.6f} A", flush=True)
+
+    return grid, float(grid[1] - grid[0])
+
+
 # =============================================================================
 # Parameter-file parsing
 # =============================================================================
@@ -1080,8 +1100,7 @@ def main():
         grid_stop = float(get_config_indexed_value(config.QUADSTOP, quad_idx))
         grid_step = float(get_config_indexed_value(config.QUADSTEP, quad_idx))
 
-        grid = np.arange(grid_start, grid_stop, grid_step, dtype=float)
-        grid = np.append(grid, grid_stop)
+        grid, grid_step = uniform_grid(grid_start, grid_stop, grid_step)
 
         if grid.size == 0:
             raise RuntimeError(f"Empty grid for quad type {quad_type}")

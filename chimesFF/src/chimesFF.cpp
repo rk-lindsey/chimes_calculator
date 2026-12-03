@@ -1534,12 +1534,14 @@ void chimesFF::read_parameters(string paramfile)
         
         for(int i=0; i<nquads; i++) 
         {
+            // Every quadruplet type counted in ATOM PAIR QUADRUPLETS must be defined under
+            // QUADRUPLETYPE PARAMS (4 atoms, 6 pairs); its cutoffs cannot be set otherwise
             if ((int)quad_params_atm_chems[i].size() < 4 || (int)quad_params_pair_typs[i].size() < 6)
             {
-                if (rank == 0)
-                    cout << "WARNING: Skipping incomplete quad type " << i
-                        << " during cutoff setup" << endl;
-                continue;
+                cout << "chimesFF: " << "ERROR: Quadruplet type " << i << " is not fully defined in the parameter file: expected 4 atom types and 6 pair types under QUADRUPLETYPE PARAMS, found "
+                     << quad_params_atm_chems[i].size() << " and " << quad_params_pair_typs[i].size() << endl;
+                cout << "chimesFF: " << "       Check that ATOM PAIR QUADRUPLETS matches the QUADRUPLETYPE PARAMS entries" << endl;
+                exit(0);
             }
 
             // Figure out the atom type index for each atom in the quadruplet type 
@@ -1604,13 +1606,6 @@ void chimesFF::read_parameters(string paramfile)
                                         
                     for(int i=0; i<nquads; i++)
                     {                
-                        if ((int)chimes_4b_cutoff[i].size() < 2 || (int)chimes_4b_cutoff[i][1].size() < 6)
-                        {
-                            if (rank == 0)
-                                cout << "WARNING: Skipping ALL special 4B S_MAXIM for incomplete quad type " << i << endl;
-                            continue;
-                        }
-
                         chimes_4b_cutoff[i][1][0] = cutval;
                         chimes_4b_cutoff[i][1][1] = cutval;
                         chimes_4b_cutoff[i][1][2] = cutval;
@@ -1632,28 +1627,24 @@ void chimesFF::read_parameters(string paramfile)
                         
                         split_line(line, tmp_str_items);
                         
+                        // Each line starts with a quadruplet name (e.g. CCCCCOCCCOCO); look up the
+                        // quadruplet type it belongs to via QUADMAPS (name -> type index), so that
+                        // the six cutoffs on the line can be assigned to that type's pair slots
                         auto it = find(atom_typ_quad_map.begin(), atom_typ_quad_map.end(), tmp_str_items[0]);
+
                         if (it == atom_typ_quad_map.end())
                         {
-                            if (rank == 0)
-                                cout << "WARNING: Could not find SPECIAL 4B S_MAXIM quad name " << tmp_str_items[0] << endl;
-                            continue;
+                            cout << "chimesFF: " << "ERROR: SPECIAL 4B S_MAXIM entry " << tmp_str_items[0] << " does not match any quadruplet name under QUADMAPS" << endl;
+                            exit(0);
                         }
 
                         tmp_int = atom_idx_quad_map[distance(atom_typ_quad_map.begin(), it)];
 
                         if (tmp_int < 0 || tmp_int >= nquads)
                         {
-                            if (rank == 0)
-                                cout << "WARNING: SPECIAL 4B S_MAXIM quad index out of range: " << tmp_int << endl;
-                            continue;
-                        }
-
-                        if ((int)quad_params_pair_typs[tmp_int].size() < 6 || (int)chimes_4b_cutoff[tmp_int].size() < 2 || (int)chimes_4b_cutoff[tmp_int][1].size() < 6)
-                        {
-                            if (rank == 0)
-                                cout << "WARNING: Skipping SPECIAL 4B S_MAXIM for incomplete quad type " << tmp_int << endl;
-                            continue;
+                            cout << "chimesFF: " << "ERROR: SPECIAL 4B S_MAXIM entry " << tmp_str_items[0] << " maps to quadruplet type " << tmp_int
+                                 << ", which is not one of the " << nquads << " quadruplet types in the parameter file" << endl;
+                            exit(0);
                         }
 
                         pair_name[0] = tmp_str_items[1];
@@ -1683,9 +1674,6 @@ void chimesFF::read_parameters(string paramfile)
                 
                 for(int i=0; i<nquads; i++)
                 {                
-                    if ((int)chimes_4b_cutoff[i].size() < 2 || (int)chimes_4b_cutoff[i][1].size() < 6)
-                        continue;
-
                     if (rank == 0)
                         cout << "chimesFF: " << "\t" << i << " " 
                         << chimes_4b_cutoff[i][1][0] << " " 
@@ -1710,13 +1698,6 @@ void chimesFF::read_parameters(string paramfile)
                     
                     for(int i=0; i<nquads; i++)
                     {                
-                        if ((int)chimes_4b_cutoff[i].size() < 2 || (int)chimes_4b_cutoff[i][0].size() < 6)
-                        {
-                            if (rank == 0)
-                                cout << "WARNING: Skipping ALL special 4B S_MINIM for incomplete quad type " << i << endl;
-                            continue;
-                        }
-
                         chimes_4b_cutoff[i][0][0] = cutval;
                         chimes_4b_cutoff[i][0][1] = cutval;
                         chimes_4b_cutoff[i][0][2] = cutval;
@@ -1733,8 +1714,6 @@ void chimesFF::read_parameters(string paramfile)
                     vector<double> cutoffval(6);
 
 					for(int i=0; i<nquads; i++)
-                    {
-                        if ((int)chimes_4b_cutoff[i].size() >= 2 && (int)chimes_4b_cutoff[i][0].size() >= 6)
 					{
 						chimes_4b_cutoff[i][0][0] = -1.0;
 						chimes_4b_cutoff[i][0][1] = -1.0;
@@ -1743,7 +1722,6 @@ void chimesFF::read_parameters(string paramfile)
 						chimes_4b_cutoff[i][0][4] = -1.0;
 						chimes_4b_cutoff[i][0][5] = -1.0;
 					}
-                    }
 
                     for(int i=0; i<nentries; i++)
                     {
@@ -1751,28 +1729,24 @@ void chimesFF::read_parameters(string paramfile)
                         
                         split_line(line, tmp_str_items);
                         
+                        // Each line starts with a quadruplet name (e.g. CCCCCOCCCOCO); look up the
+                        // quadruplet type it belongs to via QUADMAPS (name -> type index), so that
+                        // the six cutoffs on the line can be assigned to that type's pair slots
                         auto it = find(atom_typ_quad_map.begin(), atom_typ_quad_map.end(), tmp_str_items[0]);
+
                         if (it == atom_typ_quad_map.end())
                         {
-                            if (rank == 0)
-                                cout << "WARNING: Could not find SPECIAL 4B S_MINIM quad name " << tmp_str_items[0] << endl;
-                            continue;
+                            cout << "chimesFF: " << "ERROR: SPECIAL 4B S_MINIM entry " << tmp_str_items[0] << " does not match any quadruplet name under QUADMAPS" << endl;
+                            exit(0);
                         }
 
                         tmp_int = atom_idx_quad_map[distance(atom_typ_quad_map.begin(), it)];
 
                         if (tmp_int < 0 || tmp_int >= nquads)
                         {
-                            if (rank == 0)
-                                cout << "WARNING: SPECIAL 4B S_MINIM quad index out of range: " << tmp_int << endl;
-                            continue;
-                        }
-
-                        if ((int)quad_params_pair_typs[tmp_int].size() < 6 || (int)chimes_4b_cutoff[tmp_int].size() < 2 || (int)chimes_4b_cutoff[tmp_int][0].size() < 6)
-                        {
-                            if (rank == 0)
-                                cout << "WARNING: Skipping SPECIAL 4B S_MINIM for incomplete quad type " << tmp_int << endl;
-                            continue;
+                            cout << "chimesFF: " << "ERROR: SPECIAL 4B S_MINIM entry " << tmp_str_items[0] << " maps to quadruplet type " << tmp_int
+                                 << ", which is not one of the " << nquads << " quadruplet types in the parameter file" << endl;
+                            exit(0);
                         }
 
                         pair_name[0] = tmp_str_items[1];
@@ -1802,9 +1776,6 @@ void chimesFF::read_parameters(string paramfile)
                 
                 for(int i=0; i<nquads; i++)
                 {                
-                    if ((int)chimes_4b_cutoff[i].size() < 2 || (int)chimes_4b_cutoff[i][0].size() < 6)
-                        continue;
-
                     if (rank == 0)
                         cout << "chimesFF: " << "\t" << i << " " 
                         << chimes_4b_cutoff[i][0][0] << " " 
@@ -3263,11 +3234,15 @@ void chimesFF::build_pair_int_quad_map()
         if ( pair_int_quad_map[i].size() == 0 )
         {
 		if (atom_int_quad_map[i] >= 0)
-                if(rank==0){
-                cout << "Error: Did not initialize pair_int_quad_map for entry " << i << endl ;}
+		{
+			if(rank==0)
+            			cout << "Error: Did not initialize pair_int_quad_map for entry " << i << endl ;
+		}
 		else
-            {if(rank==0)
-                cout << "Warning: Did not initialize pair_int_quad_map for excluded entry " << i << endl ;}
+		{
+			if(rank==0)
+				cout << "Warning: Did not initialize pair_int_quad_map for excluded entry " << i << endl ;
+		}
         }
     }   
 }
@@ -3321,14 +3296,18 @@ void chimesFF::build_pair_int_trip_map()
         if ( pair_int_trip_map[i].size() == 0 )
         {
 		if (atom_int_trip_map[i] >= 0)
-            {if(rank==0)
+		{
+			if(rank==0)
             			cout << "Error: Did not initialize pair_int_trip_map for entry " << i << endl ;
-            }else
-            {if(rank==0)
-                cout << "Warning: Did not initialize pair_int_trip_map for excluded entry " << i << endl ;}
+		}
+		else
+		{
+			if(rank==0)
+				cout << "Warning: Did not initialize pair_int_trip_map for excluded entry " << i << endl ;
+		}
         }
     }
-
+    
 }
 
 
