@@ -18,6 +18,7 @@
 #include<algorithm>
 #include<cmath>
 #include<map>
+#include<array>
 
 #define pi 3.14159265359
 
@@ -31,6 +32,16 @@ using namespace std;
 
 
 #define CHDIM 3 // The number of spatial dimensions.
+
+// Storage type for CP factor matrices and CP 1D tables.  Double by default:
+// near-exact CP decompositions of ChIMES tensors have cancelling rank-1 terms,
+// and float storage alone limits cluster energies to ~1e-7..1e-5 relative
+// accuracy.  Compile with -DCHIMES_TAB_FLOAT to halve table memory instead.
+#ifdef CHIMES_TAB_FLOAT
+typedef float  chimes_tab_real;
+#else
+typedef double chimes_tab_real;
+#endif
 #define USE_DISTANCE_TENSOR 1 // Use tensor of distances in computing stresses.
 
 // Temporary storage for ChIMES interaction.
@@ -84,6 +95,84 @@ public:
 
     vector<double>  Tn_ij, Tn_ik, Tn_il, Tn_jk, Tn_jl, Tn_kl;   // The Chebyshev polymonials
     vector<double>  Tnd_ij,Tnd_ik, Tnd_il, Tnd_jk, Tnd_jl, Tnd_kl ;  // The Chebyshev polymonial derivatives
+
+#ifdef TABULATION
+    // Scratch for SVD 4|2.
+    std::vector<double> svd4_L;
+    std::vector<double> svd4_L0;
+    std::vector<double> svd4_L1;
+    std::vector<double> svd4_L2;
+    std::vector<double> svd4_L3;
+
+    std::vector<double> svd4_R;
+    std::vector<double> svd4_R0;
+    std::vector<double> svd4_R1;
+
+    inline void resize_svd4_rank(int R)
+    {
+        if ((int)svd4_L.size() < R)
+        {
+            svd4_L.resize(R);
+            svd4_L0.resize(R);
+            svd4_L1.resize(R);
+            svd4_L2.resize(R);
+            svd4_L3.resize(R);
+
+            svd4_R.resize(R);
+            svd4_R0.resize(R);
+            svd4_R1.resize(R);
+        }
+    }
+#endif
+#ifdef TABULATION
+    // Scratch buffers for SVD 3|3 4B tabulation.
+    // These avoid heap allocations inside compute_4B_svd3x3_tab().
+    vector<double> svd_X;
+    vector<double> svd_X0;
+    vector<double> svd_X1;
+    vector<double> svd_X2;
+
+    vector<double> svd_Y;
+    vector<double> svd_Y0;
+    vector<double> svd_Y1;
+    vector<double> svd_Y2;
+
+    inline void resize_svd_rank(int R)
+    {
+        if ((int)svd_X.size() < R)
+        {
+            svd_X.resize(R);
+            svd_X0.resize(R);
+            svd_X1.resize(R);
+            svd_X2.resize(R);
+
+            svd_Y.resize(R);
+            svd_Y0.resize(R);
+            svd_Y1.resize(R);
+            svd_Y2.resize(R);
+        }
+    }
+#endif
+#ifdef TABULATION
+    // Scratch buffers for CP 1D 4B tabulation.
+    //
+    // cp_val[m][q] = X_m[q]
+    // cp_der[m][q] = dX_m[q]/dr_m
+    std::vector<double> cp_val[6];
+    std::vector<double> cp_der[6];
+
+    inline void resize_cp_rank(int Q)
+    {
+        for (int m = 0; m < 6; m++)
+        {
+            if ((int)cp_val[m].size() < Q)
+                cp_val[m].resize(Q);
+
+            if ((int)cp_der[m].size() < Q)
+                cp_der[m].resize(Q);
+        }
+    }
+#endif
 } ;
 
 inline chimes4BTmp::chimes4BTmp(int poly_order) : Tn_ij(poly_order+1), Tn_ik(poly_order+1), Tn_il(poly_order+1),
@@ -173,7 +262,100 @@ public:
                         , vector<vector<double>> & clusters_4b, bool fingerprint
                     #endif
                     );
+    struct chimes4BTripletReuseTmp
+    {
+        bool valid = false;
+        bool use_svd3x3 = false;
+#ifdef TABULATION
+        bool use_cp_tab = false;
+        bool use_cp_direct = false;
+#endif
 
+        int quadidx = -1;
+        int type_l_context = -1;
+
+        // Runtime pair slots:
+        //   0 = ij
+        //   1 = ik
+        //   2 = il
+        //   3 = jk
+        //   4 = jl
+        //   5 = kl
+        //
+        // Triplet-star SVD3x3:
+        //   left  = ij,ik,jk = 0,1,3
+        //   right = il,jl,kl = 2,4,5
+        int left_runtime[3]  = {0, 1, 3};
+        int right_runtime[3] = {2, 4, 5};
+
+        int rank = 0;
+
+        std::vector<double> X;
+        std::vector<double> X0;
+        std::vector<double> X1;
+        std::vector<double> X2;
+
+        // Sparse direct-polynomial partial contraction.
+        std::vector<int> p_il;
+        std::vector<int> p_jl;
+        std::vector<int> p_kl;
+
+        std::vector<double> A;
+        std::vector<double> A_ij;
+        std::vector<double> A_ik;
+        std::vector<double> A_jk;
+
+        void clear()
+        {
+            valid = false;
+            use_svd3x3 = false;
+#ifdef TABULATION
+            use_cp_tab = false;
+            use_cp_direct = false;
+#endif
+
+            quadidx = -1;
+            type_l_context = -1;
+            rank = 0;
+
+            left_runtime[0] = 0;
+            left_runtime[1] = 1;
+            left_runtime[2] = 3;
+
+            right_runtime[0] = 2;
+            right_runtime[1] = 4;
+            right_runtime[2] = 5;
+
+            X.clear();
+            X0.clear();
+            X1.clear();
+            X2.clear();
+
+            p_il.clear();
+            p_jl.clear();
+            p_kl.clear();
+
+            A.clear();
+            A_ij.clear();
+            A_ik.clear();
+            A_jk.clear();
+        }
+    };
+
+    bool prepare_4B_triplet_reuse(const std::vector<double> & dx_trip_013, const std::vector<int> & typ_idxs, chimes4BTmp & tmp, chimes4BTripletReuseTmp & reuse);
+
+    void compute_4B_from_triplet_reuse(const std::vector<double> & dx, const std::vector<double> & dr, const std::vector<int> & typ_idxs, const chimes4BTripletReuseTmp & reuse, std::vector<double> & force, std::vector<double> & stress, double & energy, chimes4BTmp & tmp);
+#ifdef TABULATION
+    bool prepare_4B_cp_tab_triplet_reuse(const std::vector<double> & dx_trip_013, const std::vector<int> & typ_idxs, chimes4BTmp & tmp, chimes4BTripletReuseTmp & reuse);
+
+    bool prepare_4B_cp_direct_triplet_reuse(const std::vector<double> & dx_trip_013, const std::vector<int> & typ_idxs, chimes4BTmp & tmp, chimes4BTripletReuseTmp & reuse);
+
+    void compute_4B_cp_tab_from_triplet_reuse(const std::vector<double> & dx, const std::vector<double> & dr, const std::vector<int> & typ_idxs, const chimes4BTripletReuseTmp & reuse, std::vector<double> & force, std::vector<double> & stress, double & energy, chimes4BTmp & tmp);
+
+    void compute_4B_cp_direct_from_triplet_reuse(const std::vector<double> & dx, const std::vector<double> & dr, const std::vector<int> & typ_idxs, const chimes4BTripletReuseTmp & reuse, std::vector<double> & force, std::vector<double> & stress, double & energy, chimes4BTmp & tmp);
+
+    void eval_4B_cp_direct_slot(int quadidx, int canon_slot, int runtime_slot, double r, const std::vector<int> & typ_idxs, const std::vector<int> & mapped_pair_idx, chimes4BTmp & tmp, double *X, double *D);
+#endif
     void get_cutoff_2B(vector<vector<double> >  & cutoff_2b);   // Populates the 2b cutoffs
     
     double max_cutoff_2B(bool silent = false);    // Returns the largest 2B cutoff
@@ -191,7 +373,37 @@ public:
     inline int  get_badness();
     inline void reset_badness();
     
+#ifdef TABULATION
+    // -------------------------------------------------------------------------
+    // Exact/on-the-fly CP 4-body evaluator
+    // -------------------------------------------------------------------------
     
+    bool tabulate_4B_cp_direct = false;
+
+    // [quadidx] rank
+    std::vector<int> tab_4b_cp_direct_rank;
+
+    // [quadidx][canonical_slot] = parameter slot
+    std::vector<std::vector<int>> tab_4b_cp_direct_canon_to_param;
+
+    // [quadidx][canonical_slot] = max Chebyshev power/order for that slot
+    std::vector<std::vector<int>> tab_4b_cp_direct_orders;
+
+    // Flattened factor matrices:
+    //
+    // tab_4b_cp_direct_factor[quadidx][canonical_slot][p*rank + q]
+    //
+    // where:
+    //   p = Chebyshev power index
+    //   q = CP rank index
+    std::vector<std::vector<std::vector<chimes_tab_real>>> tab_4b_cp_direct_factor;
+
+    void read_4B_cp_direct_file(std::string factor_file, int quadidx);
+
+    void compute_4B_cp_direct(const std::vector<double> & dx, const std::vector<double> & dr, const std::vector<int> & typ_idxs, std::vector<double> & force, std::vector<double> & stress, double & energy, chimes4BTmp & tmp);
+
+    void compute_4B_cp_direct(const std::vector<double> & dx, const std::vector<double> & dr, const std::vector<int> & typ_idxs, std::vector<double> & force, std::vector<double> & stress, double & energy, chimes4BTmp & tmp, std::vector<double> & force_scalar_in);
+#endif
     // New for tabulation -- 2b
 #ifdef TABULATION
     bool                    tabulate_2B;          
@@ -226,6 +438,158 @@ public:
     double get_tab_3B(int tripidx, const std::string& pairtyp_ij, const std::string& pairtyp_ik, const std::string& pairtyp_jk,  double rij, double rik, double rjk, double (&force_scalar)[3]);
     #endif
     
+
+#ifdef TABULATION
+    // -------------------------------------------------------------------------
+    // SVD 4|2 4-body tabulation
+    // -------------------------------------------------------------------------
+
+    bool tabulate_4B_svd4x2 = false;
+
+    struct SVD4x2SideTable
+    {
+        int ndim = 0;       // 4 for left, 2 for right
+        int rank = 0;
+        int ngrid = 0;
+
+        int stride[4] = {0, 0, 0, 0};
+
+        double r0[4]    = {0.0, 0.0, 0.0, 0.0};
+        double dr[4]    = {0.0, 0.0, 0.0, 0.0};
+        double invdr[4] = {0.0, 0.0, 0.0, 0.0};
+
+        // block[0] = values
+        // block[1] = derivative wrt local dim 0
+        // ...
+        // left table has 5 blocks, right table has 3 blocks.
+        std::vector<std::vector<float>> block;
+    };
+
+    std::vector<SVD4x2SideTable> tab_4b_svd4x2_left;
+    std::vector<SVD4x2SideTable> tab_4b_svd4x2_right;
+
+    std::vector<int> tab_4b_svd4x2_rank;
+    std::vector<std::vector<int>> tab_4b_svd4x2_canon_to_param;
+    std::vector<std::vector<std::string>> tab_4b_svd4x2_canonical_pair_types;
+
+    void read_4B_svd4x2_meta(std::string meta_file, int quadidx);
+    void read_4B_svd4x2_tab(std::string data_file, int quadidx, bool left_side);
+
+    void interpolateSVD4x2SideLinear(const SVD4x2SideTable &tab, const double *rquery, double **out_blocks);
+
+    void compute_4B_svd4x2_tab(const std::vector<double> & dx, const std::vector<double> & dr, const std::vector<int> & typ_idxs, std::vector<double> & force, std::vector<double> & stress, double & energy, chimes4BTmp & tmp);
+
+    void compute_4B_svd4x2_tab(const std::vector<double> & dx, const std::vector<double> & dr, const std::vector<int> & typ_idxs, std::vector<double> & force, std::vector<double> & stress, double & energy, chimes4BTmp & tmp, std::vector<double> & force_scalar_in);
+#endif
+
+#ifdef TABULATION
+    // -------------------------------------------------------------------------
+    // SVD 3|3 4-body tabulation
+    // -------------------------------------------------------------------------
+
+    bool tabulate_4B_svd3x3 = false;
+
+    struct SVD3x3SideTable
+    {
+        int rank = 0;
+        int ngrid = 0;
+
+        int stride0 = 0;
+        int stride1 = 0;
+        int stride2 = 1;
+
+        double r0[3]    = {0.0, 0.0, 0.0};
+        double dr[3]    = {0.0, 0.0, 0.0};
+        double invdr[3] = {0.0, 0.0, 0.0};
+
+        // Store table data as float to reduce memory bandwidth.
+        // Interpolation and dot products still accumulate in double.
+        std::vector<float> val;
+        std::vector<float> d0;
+        std::vector<float> d1;
+        std::vector<float> d2;
+    };
+
+    // One left/right table per quad type
+    std::vector<SVD3x3SideTable> tab_4b_svd3x3_left;
+    std::vector<SVD3x3SideTable> tab_4b_svd3x3_right;
+
+    // Metadata
+    std::vector<int> tab_4b_svd3x3_rank;
+    std::vector<std::vector<int>> tab_4b_svd3x3_canon_to_param;
+    std::vector<std::vector<std::string>> tab_4b_svd3x3_canonical_pair_types;
+    std::vector<std::vector<int>> tab_4b_svd3x3_left_dims;
+    std::vector<std::vector<int>> tab_4b_svd3x3_right_dims;
+
+    void read_4B_svd3x3_meta(std::string meta_file, int quadidx);
+    void read_4B_svd3x3_tab(std::string data_file, int quadidx, bool left_side);
+
+    void interpolateSVD3x3SideLinear(const SVD3x3SideTable &tab, const double *rquery, double *val, double *d0, double *d1, double *d2);
+
+    void compute_4B_svd3x3_tab(const std::vector<double> & dx, const std::vector<double> & dr, const std::vector<int> & typ_idxs, std::vector<double> & force, std::vector<double> & stress, double & energy, chimes4BTmp & tmp);
+
+    void compute_4B_svd3x3_tab(const std::vector<double> & dx, const std::vector<double> & dr, const std::vector<int> & typ_idxs, std::vector<double> & force, std::vector<double> & stress, double & energy, chimes4BTmp & tmp, std::vector<double> & force_scalar_in);
+#endif
+#ifdef TABULATION
+    // -------------------------------------------------------------------------
+    // CP 1D 4-body tabulation
+    // -------------------------------------------------------------------------
+
+    bool tabulate_4B_cp = false;
+
+    struct CP1DTable
+    {
+        int rank = 0;
+        int ngrid = 0;
+
+        double r0 = 0.0;
+        double dr = 0.0;
+        double invdr = 0.0;
+
+        // Interleaved row-major storage (rows i and i+1 are contiguous):
+        //   vd[row*2*rank + q]        = value      of function q at row
+        //   vd[row*2*rank + rank + q] = derivative of function q at row
+        std::vector<chimes_tab_real> vd;
+    };
+
+    // Per atom-type-tuple cache of canonical slot -> runtime slot maps
+    // (avoids rebuilding the permutation for every quadruplet).
+    //   [tuple idx][c] = runtime slot, or -1 if not built / not available
+    std::vector<std::array<int,6>> tab_4b_cp_c2r_cache;
+    std::vector<std::array<int,6>> tab_4b_cp_direct_c2r_cache;
+    const int * cp_canon_to_runtime(int idx, const std::vector<std::vector<int>> & canon_to_param, std::vector<std::array<int,6>> & cache);
+
+    // Contract six CP slot vectors: E = sum_q prod_c X[c][q], dE[c] = d/dr_c
+    static void cp4_contract(const double * const X[6], const double * const D[6], int R, double & E, double dE[6]);
+
+    // One six-slot CP table per quad type:
+    //   tab_4b_cp_slot[quadidx][canonical_slot]
+    std::vector<std::vector<CP1DTable>> tab_4b_cp_slot;
+
+    // Metadata
+    std::vector<int> tab_4b_cp_rank;
+    std::vector<std::vector<int>> tab_4b_cp_canon_to_param;
+    std::vector<std::vector<std::string>> tab_4b_cp_canonical_pair_types;
+
+    void read_4B_cp_meta(std::string meta_file, int quadidx);
+    void read_4B_cp_tab(std::string data_file, int quadidx, int slot);
+
+    // rc = the slot's outer cutoff; used only below the first grid point to
+    // continue the polynomial part exactly when fcut(r0) != 1 (cubic cutoffs).
+    void interpolateCP1DLinear(const CP1DTable &tab, double rquery, double *val, double *der, double rc = 0.0);
+
+    void compute_4B_cp_tab(const std::vector<double> & dx, const std::vector<double> & dr, const std::vector<int> & typ_idxs, std::vector<double> & force, std::vector<double> & stress, double & energy, chimes4BTmp & tmp);
+
+    void compute_4B_cp_tab(const std::vector<double> & dx, const std::vector<double> & dr, const std::vector<int> & typ_idxs, std::vector<double> & force, std::vector<double> & stress, double & energy, chimes4BTmp & tmp, std::vector<double> & force_scalar_in);
+#endif
+
+#ifdef TABULATION
+    // Cubic-Hermite CP 1D table lookup for rank terms q0 <= q < q1:
+    //   val[q - q0] = X_q(r), der[q - q0] = dX_q/dr
+    // (interpolateCP1DLinear is the q0 = 0, q1 = rank case)
+    void cp1d_eval_range(const CP1DTable &tab, double rquery, double rc, int q0, int q1, double *val, double *der);
+#endif
+
 private:
         
     string            xform_style;    //  Morse, direct, inverse, etc...

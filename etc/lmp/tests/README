@@ -17,4 +17,6 @@ Each example/test folder contains all the input you need to run the test in ques
 
 srun -n 36 ../exe/lmp_mpi_chimes -i in.lammps | tee out.lammps
 
-* To run the tabulation test, you need to install using "./install.sh TABULATION". To run the fingerprint test, you need to install using "./install.sh FINGERPRINT" and run the example via something like ./run_jobs.sh 36". See the scripts in question and documentation for additional details.
+* To run the tabulation tests (example-tabulate and the example-tabulate_4b_* tests of the 4-body CPD and SVD decompositions), you need to install using "./install.sh TABULATION". To run the fingerprint test, you need to install using "./install.sh FINGERPRINT" and run the example via something like ./run_jobs.sh 36". See the scripts in question and documentation for additional details.
+
+run_tests.sh finally reinstalls with "./install.sh TABULATION_PROF" (TABULATION plus 4-body subgraph reuse) and repeats all tests except the fingerprint test in current_output_sgr folders. Subgraph reuse only reorders the 4-body sums, so these runs must reproduce the same expected_output.
