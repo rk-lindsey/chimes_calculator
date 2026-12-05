@@ -14,6 +14,8 @@
 # Note that additional arguments can be specified, i.e.:
 #
 #   ./install.sh FINGERPRINT or TABULATION, currently only 1 or the other are possible.
+#   ./install.sh TABULATION_PROF builds with TABULATION and 4-body subgraph reuse (-DCHIMES_SUBGRAPH_REUSE).
+#   ./install.sh BOTH builds lmp_mpi_chimes_tabulation and lmp_mpi_chimes_tabulation_prof (with profiling).
 
 echo ""
 echo "Note: This install script assumes: "
@@ -25,21 +27,36 @@ echo ""
 # ********** FLAG HANDLING **********
 TAB_FLAG=""
 FINGERPRINT_FLAG=""
+DO_BOTH=0
 
 if [[ "$1" == "TABULATION" ]]; then
     TAB_FLAG="-DTABULATION"
     echo "Enabling TABULATION compilation flag for ChIMES files"
+elif [[ "$1" == "TABULATION_PROF" ]]; then
+    TAB_FLAG="-DTABULATION -DCHIMES_SUBGRAPH_REUSE"
+    echo "Enabling TABULATION and CHIMES_SUBGRAPH_REUSE compilation flags for ChIMES files"
+elif [[ "$1" == "BOTH" ]]; then
+    TAB_FLAG="-DTABULATION"
+    DO_BOTH=1
+    echo "Enabling compilation of both TABULATION and TABULATION + profiling executables"
 elif [[ "$1" == "FINGERPRINT" ]]; then
     FINGERPRINT_FLAG="-DFINGERPRINT"
     echo "Enabling FINGERPRINT compilation flag for ChIMES files"
 elif [[ -n "$1" ]]; then
-    echo "ERROR: Invalid option '$1'. Use only one of: TABULATION or FINGERPRINT"
+    echo "ERROR: Invalid option '$1'. Use only one of: TABULATION, TABULATION_PROF, BOTH or FINGERPRINT"
     exit 1
 fi
 
 # Cleanup any previous installation
 
-./uninstall.sh
+echo "Lammps directory will be deleted and re-cloned/installed. Proceed? (y/n)"
+read fresh
+
+if [[ "$fresh" == "n" ]]; then
+    echo "Will use pre-existing lammps build"
+else
+    ./uninstall.sh
+fi
 
 
 # Grab the specific stable branch of LAMMPS compaitbility has been tested for
@@ -47,7 +64,9 @@ lammps="stable_29Aug2024_update1"
 mkdir -p build/${lammps}
 
 # Shallow clone only for the most recent commit (without full commit history)
-git clone --depth 1 --branch ${lammps} https://github.com/lammps/lammps.git build/${lammps}
+if [[ "$fresh" != "n" ]]; then
+    git clone --depth 1 --branch ${lammps} https://github.com/lammps/lammps.git build/${lammps}
+fi
 
 
 # Copy ChIMES files to correct locations
@@ -129,19 +148,35 @@ fi
 
 # Finish
 
-mkdir exe
+mkdir -p exe
 mv build/${lammps}/src/lmp_mpi_chimes exe
+
+# BOTH: keep the TABULATION executable and also build one with profiling
+
+if [[ "$DO_BOTH" -eq 1 ]]; then
+    mv exe/lmp_mpi_chimes exe/lmp_mpi_chimes_tabulation
+    sed -e "/^CCFLAGS[[:space:]]*=/ s|$| -DTABULATION -DCHIMES_PROFILE -DCHIMES_PROFILE_EVERY=10|" "$MAKEFILE_SRC" > build/${lammps}/src/MAKE/Makefile.mpi_chimes
+    cd build/${lammps}/src
+    make clean-mpi
+    make -j 4 mpi_chimes
+    cd -
+    mv build/${lammps}/src/lmp_mpi_chimes exe/lmp_mpi_chimes_tabulation_prof
+fi
 
 loc=`pwd`
 echo ""
 echo "Compilation complete. "
-if [ -n "$TAB_FLAG" ]; then
+if [[ "$DO_BOTH" -eq 1 ]]; then
+    echo "Generated LAMMPS executables with ChIMES TABULATION support (without and with profiling):"
+    echo "${loc}/exe/lmp_mpi_chimes_tabulation"
+    echo "${loc}/exe/lmp_mpi_chimes_tabulation_prof"
+elif [ -n "$TAB_FLAG" ]; then
     echo "Generated LAMMPS executable with ChIMES TABULATION support:"
 elif [ -n "$FINGERPRINT_FLAG" ]; then
     echo "Generated LAMMPS executable with ChIMES FINGERPRINT support:"
 else
     echo "Generated LAMMPS executable with basic ChIMES support (no extra flags):"
 fi
-echo "${loc}/exe/lmp_mpi_chimes"
+[[ "$DO_BOTH" -eq 1 ]] || echo "${loc}/exe/lmp_mpi_chimes"
 echo "See ${loc}/tests for usage examples"
 echo ""

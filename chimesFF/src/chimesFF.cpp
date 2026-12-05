@@ -93,6 +93,17 @@ string get_directory_path(const string& file_path)
         return ""; // If no directory path is available
 }
 
+static string join_path_chimes(const string &dir, const string &file)
+{
+    if (dir.empty())
+        return file;
+
+    if (dir.back() == '/' || dir.back() == '\\')
+        return dir + file;
+
+    return dir + "/" + file;
+}
+
 chimesFF::chimesFF()
 {
     natmtyps = 0;
@@ -103,6 +114,9 @@ chimesFF::chimesFF()
 #ifdef TABULATION
     tabulate_2B = false;
     tabulate_3B = false;
+    tabulate_4B_svd3x3 = false;
+    tabulate_4B_svd4x2 = false;
+    tabulate_4B_cp = false;
 #endif
     
     fcut_type = fcutType::CUBIC ;
@@ -1172,7 +1186,7 @@ void chimesFF::read_parameters(string paramfile)
 
     if (poly_orders[2] > 0)
     {
-        int nquads;
+        int nquads = 0;
         int tmp_idx;
         
         // Read parameters
@@ -1185,6 +1199,168 @@ void chimesFF::read_parameters(string paramfile)
         {
             line = get_next_line(param_file);
         
+            if(line.find("ENDFILE") != string::npos)
+                break;
+#ifdef TABULATION
+            if(line.find("4B CP TABLES:") != string::npos)
+            {
+                split_line(line, tmp_str_items);
+
+                int ntab = stoi(tmp_str_items[3]);
+
+                if (rank == 0)
+                    cout << "chimesFF: Will read " << ntab
+                         << " CP 1D 4B tables" << endl;
+
+                tabulate_4B_cp = true;
+
+                for (int t=0; t<ntab; t++)
+                {
+                    line = get_next_line(param_file);
+                    split_line(line, tmp_str_items);
+
+                    if (tmp_str_items.size() != 8)
+                    {
+                        cout << "ERROR: Expected CP table line format:" << endl;
+                        cout << "       <quadidx> <slot0.dat> <slot1.dat> <slot2.dat> <slot3.dat> <slot4.dat> <slot5.dat> <meta>" << endl;
+                        cout << "Line: " << line << endl;
+                        exit(0);
+                    }
+
+                    int quadidx = stoi(tmp_str_items[0]);
+
+                    string slotfile[6];
+                    for (int s=0; s<6; s++)
+                        slotfile[s] = join_path_chimes(param_file_path, tmp_str_items[1+s]);
+
+                    string metafile = join_path_chimes(param_file_path, tmp_str_items[7]);
+
+                    read_4B_cp_meta(metafile, quadidx);
+
+                    for (int s=0; s<6; s++)
+                        read_4B_cp_tab(slotfile[s], quadidx, s);
+                }
+
+                continue;
+            }
+#endif
+
+#ifdef TABULATION
+            if (line.find("4B CP DIRECT:") != std::string::npos)
+            {
+                split_line(line, tmp_str_items);
+
+                int ntab = std::stoi(tmp_str_items[3]);
+
+                if (rank == 0)
+                    std::cout << "chimesFF: Will read " << ntab
+                              << " exact CP 4B factor files" << std::endl;
+
+                tabulate_4B_cp_direct = true;
+
+                for (int t = 0; t < ntab; t++)
+                {
+                    line = get_next_line(param_file);
+                    split_line(line, tmp_str_items);
+
+                    if (tmp_str_items.size() != 2)
+                    {
+                        std::cout << "ERROR: Expected CP-direct line format:" << std::endl;
+                        std::cout << "       <quadidx> <factorfile>" << std::endl;
+                        std::cout << "Line: " << line << std::endl;
+                        exit(0);
+                    }
+
+                    int quadidx = std::stoi(tmp_str_items[0]);
+                    std::string factorfile = join_path_chimes(param_file_path, tmp_str_items[1]);
+
+                    read_4B_cp_direct_file(factorfile, quadidx);
+                }
+
+                continue;
+            }
+#endif
+#ifdef TABULATION
+            if(line.find("4B SVD3X3 TABLES:") != string::npos)
+            {
+                split_line(line, tmp_str_items);
+
+                int ntab = stoi(tmp_str_items[3]);
+
+                if (rank == 0)
+                    cout << "chimesFF: Will read " << ntab
+                         << " SVD 3|3 4B tables" << endl;
+
+                tabulate_4B_svd3x3 = true;
+
+                for (int t=0; t<ntab; t++)
+                {
+                    line = get_next_line(param_file);
+                    split_line(line, tmp_str_items);
+
+                    if (tmp_str_items.size() != 4)
+                    {
+                        cout << "ERROR: Expected SVD3X3 table line format:" << endl;
+                        cout << "       <quadidx> <left.dat> <right.dat> <meta>" << endl;
+                        cout << "Line: " << line << endl;
+                        exit(0);
+                    }
+
+                    int quadidx = stoi(tmp_str_items[0]);
+
+                    string leftfile  = join_path_chimes(param_file_path, tmp_str_items[1]);
+                    string rightfile = join_path_chimes(param_file_path, tmp_str_items[2]);
+                    string metafile  = join_path_chimes(param_file_path, tmp_str_items[3]);
+
+                    read_4B_svd3x3_meta(metafile, quadidx);
+                    read_4B_svd3x3_tab(leftfile,  quadidx, true);
+                    read_4B_svd3x3_tab(rightfile, quadidx, false);
+                }
+
+                continue;
+            }
+#endif
+#ifdef TABULATION
+            if(line.find("4B SVD4X2 TABLES:") != string::npos)
+            {
+                split_line(line, tmp_str_items);
+
+                int ntab = stoi(tmp_str_items[3]);
+
+                if (rank == 0)
+                    cout << "chimesFF: Will read " << ntab
+                         << " SVD 4|2 4B tables" << endl;
+
+                tabulate_4B_svd4x2 = true;
+
+                for (int t=0; t<ntab; t++)
+                {
+                    line = get_next_line(param_file);
+                    split_line(line, tmp_str_items);
+
+                    if (tmp_str_items.size() != 4)
+                    {
+                        cout << "ERROR: Expected SVD4X2 table line format:" << endl;
+                        cout << "       <quadidx> <left.dat> <right.dat> <meta>" << endl;
+                        cout << "Line: " << line << endl;
+                        exit(0);
+                    }
+
+                    int quadidx = stoi(tmp_str_items[0]);
+
+                    string leftfile  = join_path_chimes(param_file_path, tmp_str_items[1]);
+                    string rightfile = join_path_chimes(param_file_path, tmp_str_items[2]);
+                    string metafile  = join_path_chimes(param_file_path, tmp_str_items[3]);
+
+                    read_4B_svd4x2_meta(metafile, quadidx);
+                    read_4B_svd4x2_tab(leftfile,  quadidx, true);
+                    read_4B_svd4x2_tab(rightfile, quadidx, false);
+                }
+
+                continue;
+            }
+#endif
+
 			if(line.find("ENDFILE") != string::npos)
                 break;    
             
@@ -1440,6 +1616,9 @@ void chimesFF::read_parameters(string paramfile)
                         
                         split_line(line, tmp_str_items);
                         
+                        // The first column is the quadruplet name (e.g. CCCCCOCCCOCO). Find its position
+                        // in atom_typ_quad_map and take the quadruplet type index stored at the same
+                        // position in atom_idx_quad_map; the six cutoffs on the line belong to that type.
                         tmp_int = atom_idx_quad_map[distance(atom_typ_quad_map.begin(), find(atom_typ_quad_map.begin(), atom_typ_quad_map.end(), tmp_str_items[0]))];
 
                         pair_name[0] = tmp_str_items[1];
@@ -1524,6 +1703,9 @@ void chimesFF::read_parameters(string paramfile)
                         
                         split_line(line, tmp_str_items);
                         
+                        // The first column is the quadruplet name (e.g. CCCCCOCCCOCO). Find its position
+                        // in atom_typ_quad_map and take the quadruplet type index stored at the same
+                        // position in atom_idx_quad_map; the six cutoffs on the line belong to that type.
                         tmp_int = atom_idx_quad_map[distance(atom_typ_quad_map.begin(), find(atom_typ_quad_map.begin(), atom_typ_quad_map.end(), tmp_str_items[0]))];
 
                         pair_name[0] = tmp_str_items[1];
@@ -1555,12 +1737,12 @@ void chimesFF::read_parameters(string paramfile)
                 {                
                     if (rank == 0)
                         cout << "chimesFF: " << "\t" << i << " " 
-                        << chimes_4b_cutoff[i][1][0] << " " 
-                        << chimes_4b_cutoff[i][1][1] << " " 
-                        << chimes_4b_cutoff[i][1][2] << " " 
-                        << chimes_4b_cutoff[i][1][3] << " " 
-                        << chimes_4b_cutoff[i][1][4] << " " 
-                        << chimes_4b_cutoff[i][1][5] << endl;
+                        << chimes_4b_cutoff[i][0][0] << " " 
+                        << chimes_4b_cutoff[i][0][1] << " " 
+                        << chimes_4b_cutoff[i][0][2] << " " 
+                        << chimes_4b_cutoff[i][0][3] << " " 
+                        << chimes_4b_cutoff[i][0][4] << " " 
+                        << chimes_4b_cutoff[i][0][5] << endl;
                 }                
             }            
         }    
@@ -3011,11 +3193,15 @@ void chimesFF::build_pair_int_quad_map()
         if ( pair_int_quad_map[i].size() == 0 )
         {
 		if (atom_int_quad_map[i] >= 0)
+		{
 			if(rank==0)
             			cout << "Error: Did not initialize pair_int_quad_map for entry " << i << endl ;
+		}
 		else
+		{
 			if(rank==0)
 				cout << "Warning: Did not initialize pair_int_quad_map for excluded entry " << i << endl ;
+		}
         }
     }   
 }
@@ -3069,13 +3255,3268 @@ void chimesFF::build_pair_int_trip_map()
         if ( pair_int_trip_map[i].size() == 0 )
         {
 		if (atom_int_trip_map[i] >= 0)
+		{
 			if(rank==0)
             			cout << "Error: Did not initialize pair_int_trip_map for entry " << i << endl ;
+		}
 		else
+		{
 			if(rank==0)
 				cout << "Warning: Did not initialize pair_int_trip_map for excluded entry " << i << endl ;
+		}
         }
     }
     
 }
 
+
+#ifdef TABULATION
+void chimesFF::read_4B_cp_direct_file(std::string factor_file, int quadidx)
+{
+    std::ifstream in(factor_file);
+
+    if (!in.is_open())
+    {
+        std::cout << "ERROR: Could not open 4B CP-direct factor file: "
+                  << factor_file << std::endl;
+        exit(0);
+    }
+
+    if ((int)tab_4b_cp_direct_rank.size() <= quadidx)
+    {
+        tab_4b_cp_direct_rank.resize(quadidx + 1, 0);
+        tab_4b_cp_direct_canon_to_param.resize(quadidx + 1);
+        tab_4b_cp_direct_orders.resize(quadidx + 1);
+        tab_4b_cp_direct_factor.resize(quadidx + 1);
+    }
+
+    tab_4b_cp_direct_canon_to_param[quadidx].clear();
+    tab_4b_cp_direct_orders[quadidx].clear();
+    tab_4b_cp_direct_factor[quadidx].clear();
+    tab_4b_cp_direct_factor[quadidx].resize(6);
+
+    std::string line;
+    std::vector<std::string> items;
+
+    int rank_read = -1;
+    bool saw_header = false;
+
+    while (std::getline(in, line))
+    {
+        int n = split_line(line, items);
+
+        if (n == 0)
+            continue;
+
+        if (items[0] == "CHIMES_4B_CP_DIRECT")
+        {
+            saw_header = true;
+        }
+        else if (items[0] == "END_CHIMES_4B_CP_DIRECT")
+        {
+            break;
+        }
+        else if (items[0] == "rank")
+        {
+            rank_read = std::stoi(items[1]);
+            tab_4b_cp_direct_rank[quadidx] = rank_read;
+        }
+        else if (items[0] == "canon_to_param")
+        {
+            tab_4b_cp_direct_canon_to_param[quadidx].clear();
+
+            for (int i = 1; i < n; i++)
+                tab_4b_cp_direct_canon_to_param[quadidx].push_back(std::stoi(items[i]));
+        }
+        else if (items[0] == "max_orders")
+        {
+            tab_4b_cp_direct_orders[quadidx].clear();
+
+            for (int i = 1; i < n; i++)
+                tab_4b_cp_direct_orders[quadidx].push_back(std::stoi(items[i]));
+        }
+        else if (items[0] == "factor")
+        {
+            if (rank_read <= 0)
+            {
+                std::cout << "ERROR: CP-direct factor encountered before valid rank in "
+                          << factor_file << std::endl;
+                exit(0);
+            }
+
+            if (n != 4)
+            {
+                std::cout << "ERROR: Expected factor line format: factor <slot> <nrows> <rank>"
+                          << std::endl;
+                std::cout << "Line: " << line << std::endl;
+                exit(0);
+            }
+
+            int c = std::stoi(items[1]);
+            int nrows = std::stoi(items[2]);
+            int ncols = std::stoi(items[3]);
+
+            if (c < 0 || c >= 6)
+            {
+                std::cout << "ERROR: CP-direct factor slot out of range: "
+                          << c << std::endl;
+                exit(0);
+            }
+
+            if (ncols != rank_read)
+            {
+                std::cout << "ERROR: CP-direct factor rank mismatch for slot "
+                          << c << ". File rank = " << rank_read
+                          << ", factor cols = " << ncols << std::endl;
+                exit(0);
+            }
+
+            tab_4b_cp_direct_factor[quadidx][c].resize((size_t)nrows * (size_t)ncols);
+
+            for (int p = 0; p < nrows; p++)
+            {
+                if (!std::getline(in, line))
+                {
+                    std::cout << "ERROR: Unexpected EOF reading CP-direct factor rows"
+                              << std::endl;
+                    exit(0);
+                }
+
+                int nr = split_line(line, items);
+
+                if (nr != ncols + 1)
+                {
+                    std::cout << "ERROR: Expected " << ncols + 1
+                              << " entries in CP-direct factor row, got "
+                              << nr << std::endl;
+                    std::cout << "Line: " << line << std::endl;
+                    exit(0);
+                }
+
+                int prow = std::stoi(items[0]);
+
+                if (prow != p)
+                {
+                    std::cout << "ERROR: CP-direct factor row index mismatch. Expected "
+                              << p << ", got " << prow << std::endl;
+                    exit(0);
+                }
+
+                for (int q = 0; q < ncols; q++)
+                {
+                    tab_4b_cp_direct_factor[quadidx][c][
+                        (size_t)p * (size_t)ncols + (size_t)q
+                    ] = static_cast<chimes_tab_real>(std::stod(items[q + 1]));
+                }
+            }
+        }
+    }
+
+    in.close();
+
+    if (!saw_header)
+    {
+        std::cout << "ERROR: Missing CHIMES_4B_CP_DIRECT header in "
+                  << factor_file << std::endl;
+        exit(0);
+    }
+
+    if (rank_read <= 0)
+    {
+        std::cout << "ERROR: Invalid or missing CP-direct rank in "
+                  << factor_file << std::endl;
+        exit(0);
+    }
+
+    if ((int)tab_4b_cp_direct_canon_to_param[quadidx].size() != 6)
+    {
+        std::cout << "ERROR: CP-direct canon_to_param must have length 6 in "
+                  << factor_file << std::endl;
+        exit(0);
+    }
+
+    if ((int)tab_4b_cp_direct_orders[quadidx].size() != 6)
+    {
+        std::cout << "ERROR: CP-direct max_orders must have length 6 in "
+                  << factor_file << std::endl;
+        exit(0);
+    }
+
+    for (int c = 0; c < 6; c++)
+    {
+        int expected_rows = tab_4b_cp_direct_orders[quadidx][c] + 1;
+        int expected_size = expected_rows * rank_read;
+
+        if ((int)tab_4b_cp_direct_factor[quadidx][c].size() != expected_size)
+        {
+            std::cout << "ERROR: CP-direct factor slot " << c
+                      << " has wrong size. Expected " << expected_size
+                      << ", got "
+                      << tab_4b_cp_direct_factor[quadidx][c].size()
+                      << std::endl;
+            exit(0);
+        }
+    }
+
+    if (rank == 0)
+    {
+        std::cout << "chimesFF: Read 4B CP-direct factor file for quad type "
+                  << quadidx << std::endl;
+        std::cout << "chimesFF: \tfile = " << factor_file << std::endl;
+        std::cout << "chimesFF: \trank = " << rank_read << std::endl;
+        std::cout << "chimesFF: \tcanon_to_param:";
+
+        for (int c = 0; c < 6; c++)
+            std::cout << " " << tab_4b_cp_direct_canon_to_param[quadidx][c];
+
+        std::cout << std::endl;
+    }
+}
+#endif
+#ifdef TABULATION
+void chimesFF::read_4B_svd4x2_meta(string meta_file, int quadidx)
+{
+    ifstream in(meta_file);
+    if (!in.is_open())
+    {
+        cout << "ERROR: Could not open 4B SVD4X2 metadata file: "
+             << meta_file << endl;
+        exit(0);
+    }
+
+    if ((int)tab_4b_svd4x2_rank.size() <= quadidx)
+    {
+        tab_4b_svd4x2_rank.resize(quadidx+1, 0);
+        tab_4b_svd4x2_canon_to_param.resize(quadidx+1);
+        tab_4b_svd4x2_canonical_pair_types.resize(quadidx+1);
+        tab_4b_svd4x2_left.resize(quadidx+1);
+        tab_4b_svd4x2_right.resize(quadidx+1);
+    }
+
+    string line;
+    vector<string> items;
+
+    int rank_read = -1;
+    vector<int> canon_to_param;
+    vector<string> canonical_pair_types;
+
+    while (getline(in, line))
+    {
+        int n = split_line(line, items);
+        if (n == 0) continue;
+
+        if (items[0] == "rank")
+        {
+            rank_read = stoi(items[1]);
+        }
+        else if (items[0] == "canon_to_param")
+        {
+            canon_to_param.clear();
+            for (int i=1; i<n; i++)
+                canon_to_param.push_back(stoi(items[i]));
+        }
+        else if (items[0] == "pair_types_canonical" || items[0] == "canonical_pair_types")
+        {
+            canonical_pair_types.clear();
+            for (int i=1; i<n; i++)
+                canonical_pair_types.push_back(items[i]);
+        }
+    }
+
+    in.close();
+
+    if (rank_read <= 0)
+    {
+        cout << "ERROR: Invalid or missing rank in " << meta_file << endl;
+        exit(0);
+    }
+
+    if ((int)canon_to_param.size() != 6)
+    {
+        cout << "ERROR: Missing or invalid canon_to_param in "
+             << meta_file << endl;
+        exit(0);
+    }
+
+    tab_4b_svd4x2_rank[quadidx] = rank_read;
+    tab_4b_svd4x2_canon_to_param[quadidx] = canon_to_param;
+    tab_4b_svd4x2_canonical_pair_types[quadidx] = canonical_pair_types;
+
+    if (rank == 0)
+    {
+        cout << "chimesFF: Read 4B SVD4X2 metadata for quad type "
+             << quadidx << endl;
+        cout << "chimesFF: \trank = " << rank_read << endl;
+    }
+}
+#endif
+
+#ifdef TABULATION
+void chimesFF::read_4B_svd3x3_meta(string meta_file, int quadidx)
+{
+    ifstream in(meta_file);
+    if (!in.is_open())
+    {
+        cout << "ERROR: Could not open 4B SVD3X3 metadata file: "
+             << meta_file << endl;
+        exit(0);
+    }
+
+    if ((int)tab_4b_svd3x3_rank.size() <= quadidx)
+    {
+        tab_4b_svd3x3_rank.resize(quadidx+1, 0);
+        tab_4b_svd3x3_canon_to_param.resize(quadidx+1);
+        tab_4b_svd3x3_canonical_pair_types.resize(quadidx+1);
+        tab_4b_svd3x3_left.resize(quadidx+1);
+        tab_4b_svd3x3_right.resize(quadidx+1);
+    }
+
+    string line;
+    vector<string> items;
+
+    int rank_read = -1;
+    vector<int> canon_to_param;
+    vector<string> canonical_pair_types;
+
+    while (getline(in, line))
+    {
+        int n = split_line(line, items);
+        if (n == 0) continue;
+
+        if (items[0] == "rank")
+        {
+            rank_read = stoi(items[1]);
+        }
+        else if (items[0] == "canon_to_param")
+        {
+            canon_to_param.clear();
+            for (int i=1; i<n; i++)
+                canon_to_param.push_back(stoi(items[i]));
+        }
+        else if (items[0] == "pair_types_canonical" || items[0] == "canonical_pair_types")
+        {
+            canonical_pair_types.clear();
+            for (int i=1; i<n; i++)
+                canonical_pair_types.push_back(items[i]);
+        }
+    }
+
+    in.close();
+
+    if (rank_read <= 0)
+    {
+        cout << "ERROR: Invalid or missing rank in " << meta_file << endl;
+        exit(0);
+    }
+
+    if ((int)canon_to_param.size() != 6)
+    {
+        cout << "ERROR: Missing or invalid canon_to_param in "
+             << meta_file << endl;
+        exit(0);
+    }
+
+    tab_4b_svd3x3_rank[quadidx] = rank_read;
+    tab_4b_svd3x3_canon_to_param[quadidx] = canon_to_param;
+    tab_4b_svd3x3_canonical_pair_types[quadidx] = canonical_pair_types;
+
+    if (rank == 0)
+    {
+        cout << "chimesFF: Read 4B SVD3X3 metadata for quad type "
+             << quadidx << endl;
+        cout << "chimesFF: \trank = " << rank_read << endl;
+        cout << "chimesFF: \tcanon_to_param:";
+        for (int i=0; i<6; i++)
+            cout << " " << canon_to_param[i];
+        cout << endl;
+    }
+}
+#endif
+
+#ifdef TABULATION
+void chimesFF::read_4B_svd4x2_tab(string data_file, int quadidx, bool left_side)
+{
+    ifstream in(data_file);
+    if (!in.is_open())
+    {
+        cout << "ERROR: Could not open 4B SVD4X2 table file: "
+             << data_file << endl;
+        exit(0);
+    }
+
+    if ((int)tab_4b_svd4x2_rank.size() <= quadidx || tab_4b_svd4x2_rank[quadidx] <= 0)
+    {
+        cout << "ERROR: Must read SVD4X2 metadata before data file for quad type "
+             << quadidx << endl;
+        exit(0);
+    }
+
+    const int R = tab_4b_svd4x2_rank[quadidx];
+    const int ndim = left_side ? 4 : 2;
+    const int nblocks = ndim + 1;
+
+    string line;
+    vector<string> items;
+
+    line = get_next_line(in);
+    int nrows = stoi(line);
+
+    int ngrid;
+    if (ndim == 4)
+        ngrid = (int)round(sqrt(sqrt((double)nrows)));
+    else
+        ngrid = (int)round(sqrt((double)nrows));
+
+    int check = 1;
+    for (int d=0; d<ndim; d++)
+        check *= ngrid;
+
+    if (check != nrows)
+    {
+        cout << "ERROR: SVD4X2 table row count incompatible with ndim="
+             << ndim << ": " << nrows << endl;
+        exit(0);
+    }
+
+    SVD4x2SideTable &tab =
+        left_side ? tab_4b_svd4x2_left[quadidx]
+                  : tab_4b_svd4x2_right[quadidx];
+
+    tab.ndim = ndim;
+    tab.rank = R;
+    tab.ngrid = ngrid;
+
+    if (ndim == 4)
+    {
+        tab.stride[0] = ngrid*ngrid*ngrid;
+        tab.stride[1] = ngrid*ngrid;
+        tab.stride[2] = ngrid;
+        tab.stride[3] = 1;
+    }
+    else
+    {
+        tab.stride[0] = ngrid;
+        tab.stride[1] = 1;
+        tab.stride[2] = 0;
+        tab.stride[3] = 0;
+    }
+
+    tab.block.resize(nblocks);
+    for (int b=0; b<nblocks; b++)
+        tab.block[b].resize((size_t)nrows * (size_t)R);
+
+    for (int row=0; row<nrows; row++)
+    {
+        line = get_next_line(in);
+        int n = split_line(line, items);
+
+        int expected = ndim + nblocks*R;
+        if (n != expected)
+        {
+            cout << "ERROR: Expected " << expected
+                 << " entries in SVD4X2 row, got " << n << endl;
+            cout << "Line: " << line << endl;
+            exit(0);
+        }
+
+        double x[4] = {0.0,0.0,0.0,0.0};
+        for (int d=0; d<ndim; d++)
+            x[d] = stod(items[d]);
+
+        if (row == 0)
+        {
+            for (int d=0; d<ndim; d++)
+                tab.r0[d] = x[d];
+        }
+
+        for (int d=0; d<ndim; d++)
+        {
+            if (row == tab.stride[d])
+                tab.dr[d] = x[d] - tab.r0[d];
+        }
+
+        size_t off = (size_t)row * (size_t)R;
+
+        int offset = ndim;
+        for (int b=0; b<nblocks; b++)
+        {
+            for (int p=0; p<R; p++)
+                tab.block[b][off+p] = static_cast<float>(stod(items[offset + b*R + p]));
+        }
+    }
+
+    in.close();
+
+    for (int d=0; d<ndim; d++)
+    {
+        if (tab.dr[d] <= 0.0)
+        {
+            cout << "ERROR: Invalid SVD4X2 grid spacing in "
+                 << data_file << " dim " << d << endl;
+            exit(0);
+        }
+
+        tab.invdr[d] = 1.0 / tab.dr[d];
+    }
+
+    if (rank == 0)
+    {
+        cout << "chimesFF: Read 4B SVD4X2 "
+             << (left_side ? "left 4D" : "right 2D")
+             << " table for quad type " << quadidx << endl;
+        cout << "chimesFF: \tfile  = " << data_file << endl;
+        cout << "chimesFF: \tndim  = " << ndim << endl;
+        cout << "chimesFF: \tngrid = " << ngrid << endl;
+        cout << "chimesFF: \trank  = " << R << endl;
+        cout << "chimesFF: \tnrows = " << nrows << endl;
+    }
+}
+#endif
+
+#ifdef TABULATION
+void chimesFF::interpolateSVD4x2SideLinear(const SVD4x2SideTable &tab, const double *rquery, double **out_blocks)
+{
+    const int ndim = tab.ndim;
+    const int R = tab.rank;
+    const int ngrid = tab.ngrid;
+    const int nblocks = ndim + 1;
+
+    int i[4] = {0,0,0,0};
+    double t[4] = {0.0,0.0,0.0,0.0};
+
+    for (int d=0; d<ndim; d++)
+    {
+        i[d] = (int)((rquery[d] - tab.r0[d]) * tab.invdr[d]);
+
+        if (i[d] < 0) i[d] = 0;
+        if (i[d] > ngrid-2) i[d] = ngrid-2;
+
+        t[d] = (rquery[d] - (tab.r0[d] + i[d]*tab.dr[d])) * tab.invdr[d];
+
+        if (t[d] < 0.0) t[d] = 0.0;
+        if (t[d] > 1.0) t[d] = 1.0;
+    }
+
+    for (int b=0; b<nblocks; b++)
+    {
+        double *out = out_blocks[b];
+
+        for (int p=0; p<R; p++)
+            out[p] = 0.0;
+    }
+
+    const int ncorners = 1 << ndim;
+
+    for (int corner=0; corner<ncorners; corner++)
+    {
+        double w = 1.0;
+        int idx = 0;
+
+        for (int d=0; d<ndim; d++)
+        {
+            int bit = (corner >> d) & 1;
+            int id = i[d] + bit;
+            w *= bit ? t[d] : (1.0 - t[d]);
+            idx += id * tab.stride[d];
+        }
+
+        size_t off = (size_t)idx * (size_t)R;
+
+        for (int b=0; b<nblocks; b++)
+        {
+            const float *src = tab.block[b].data() + off;
+            double *out = out_blocks[b];
+
+            for (int p=0; p<R; p++)
+                out[p] += w * (double)src[p];
+        }
+    }
+}
+#endif
+
+#ifdef TABULATION
+void chimesFF::read_4B_svd3x3_tab(string data_file, int quadidx, bool left_side)
+{
+    ifstream in(data_file);
+    if (!in.is_open())
+    {
+        cout << "ERROR: Could not open 4B SVD3X3 table file: "
+             << data_file << endl;
+        exit(0);
+    }
+
+    if ((int)tab_4b_svd3x3_rank.size() <= quadidx || tab_4b_svd3x3_rank[quadidx] <= 0)
+    {
+        cout << "ERROR: Must read SVD3X3 metadata before data file for quad type "
+             << quadidx << endl;
+        exit(0);
+    }
+
+    int R = tab_4b_svd3x3_rank[quadidx];
+
+    string line;
+    vector<string> items;
+
+    line = get_next_line(in);
+    int nrows = stoi(line);
+
+    int ngrid = (int)round(cbrt((double)nrows));
+    if (ngrid * ngrid * ngrid != nrows)
+    {
+        cout << "ERROR: SVD3X3 table row count is not a perfect cube: "
+             << nrows << endl;
+        exit(0);
+    }
+
+    SVD3x3SideTable &tab =
+        left_side ? tab_4b_svd3x3_left[quadidx]
+                  : tab_4b_svd3x3_right[quadidx];
+
+    tab.rank = R;
+    tab.ngrid = ngrid;
+    tab.stride0 = ngrid * ngrid;
+    tab.stride1 = ngrid;
+    tab.stride2 = 1;
+
+    size_t total = (size_t)nrows * R;
+
+    tab.val.resize(total);
+    tab.d0.resize(total);
+    tab.d1.resize(total);
+    tab.d2.resize(total);
+
+    for (int row=0; row<nrows; row++)
+    {
+        line = get_next_line(in);
+        int n = split_line(line, items);
+
+        int expected = 3 + 4*R;
+        if (n != expected)
+        {
+            cout << "ERROR: Expected " << expected
+                 << " entries in SVD3X3 row, got " << n << endl;
+            cout << "Line: " << line << endl;
+            exit(0);
+        }
+
+        double x0 = stod(items[0]);
+        double x1 = stod(items[1]);
+        double x2 = stod(items[2]);
+
+        if (row == 0)
+        {
+            tab.r0[0] = x0;
+            tab.r0[1] = x1;
+            tab.r0[2] = x2;
+        }
+
+        if (row == tab.stride0)
+            tab.dr[0] = x0 - tab.r0[0];
+
+        if (row == tab.stride1)
+            tab.dr[1] = x1 - tab.r0[1];
+
+        if (row == 1)
+            tab.dr[2] = x2 - tab.r0[2];
+
+        size_t off = (size_t)row * R;
+
+        int start_val = 3;
+        int start_d0  = start_val + R;
+        int start_d1  = start_d0  + R;
+        int start_d2  = start_d1  + R;
+
+        for (int p=0; p<R; p++)
+        {
+            tab.val[off+p] = stod(items[start_val+p]);
+            tab.d0 [off+p] = stod(items[start_d0 +p]);
+            tab.d1 [off+p] = stod(items[start_d1 +p]);
+            tab.d2 [off+p] = stod(items[start_d2 +p]);
+        }
+    }
+
+    in.close();
+
+    for (int d=0; d<3; d++)
+    {
+        if (tab.dr[d] <= 0.0)
+        {
+            cout << "ERROR: Invalid grid spacing in SVD3X3 table "
+                 << data_file << " dim " << d << endl;
+            exit(0);
+        }
+
+        tab.invdr[d] = 1.0 / tab.dr[d];
+    }
+
+    if (rank == 0)
+    {
+        cout << "chimesFF: Read 4B SVD3X3 "
+             << (left_side ? "left" : "right")
+             << " table for quad type " << quadidx << endl;
+        cout << "chimesFF: \tfile  = " << data_file << endl;
+        cout << "chimesFF: \tngrid = " << ngrid << endl;
+        cout << "chimesFF: \trank  = " << R << endl;
+        cout << "chimesFF: \tnrows = " << nrows << endl;
+    }
+}
+#endif
+#ifdef TABULATION
+void chimesFF::interpolateSVD3x3SideLinear(const SVD3x3SideTable &tab, const double *rquery, double *val, double *d0, double *d1, double *d2)
+{
+    const int R = tab.rank;
+    const int ngrid = tab.ngrid;
+
+    int i0 = (int)((rquery[0] - tab.r0[0]) * tab.invdr[0]);
+    int i1 = (int)((rquery[1] - tab.r0[1]) * tab.invdr[1]);
+    int i2 = (int)((rquery[2] - tab.r0[2]) * tab.invdr[2]);
+
+    if (i0 < 0) i0 = 0;
+    if (i1 < 0) i1 = 0;
+    if (i2 < 0) i2 = 0;
+
+    if (i0 > ngrid-2) i0 = ngrid-2;
+    if (i1 > ngrid-2) i1 = ngrid-2;
+    if (i2 > ngrid-2) i2 = ngrid-2;
+
+    double t0 = (rquery[0] - (tab.r0[0] + i0*tab.dr[0])) * tab.invdr[0];
+    double t1 = (rquery[1] - (tab.r0[1] + i1*tab.dr[1])) * tab.invdr[1];
+    double t2 = (rquery[2] - (tab.r0[2] + i2*tab.dr[2])) * tab.invdr[2];
+
+    if (t0 < 0.0) t0 = 0.0;
+    if (t1 < 0.0) t1 = 0.0;
+    if (t2 < 0.0) t2 = 0.0;
+
+    if (t0 > 1.0) t0 = 1.0;
+    if (t1 > 1.0) t1 = 1.0;
+    if (t2 > 1.0) t2 = 1.0;
+
+    const double a0 = 1.0 - t0;
+    const double a1 = 1.0 - t1;
+    const double a2 = 1.0 - t2;
+
+    const double b0 = t0;
+    const double b1 = t1;
+    const double b2 = t2;
+
+    const int idx000 = i0*tab.stride0 + i1*tab.stride1 + i2;
+    const int idx001 = idx000 + 1;
+    const int idx010 = idx000 + tab.stride1;
+    const int idx011 = idx010 + 1;
+    const int idx100 = idx000 + tab.stride0;
+    const int idx101 = idx100 + 1;
+    const int idx110 = idx100 + tab.stride1;
+    const int idx111 = idx110 + 1;
+
+    const double w000 = a0*a1*a2;
+    const double w001 = a0*a1*b2;
+    const double w010 = a0*b1*a2;
+    const double w011 = a0*b1*b2;
+    const double w100 = b0*a1*a2;
+    const double w101 = b0*a1*b2;
+    const double w110 = b0*b1*a2;
+    const double w111 = b0*b1*b2;
+
+    const size_t o000 = (size_t)idx000 * (size_t)R;
+    const size_t o001 = (size_t)idx001 * (size_t)R;
+    const size_t o010 = (size_t)idx010 * (size_t)R;
+    const size_t o011 = (size_t)idx011 * (size_t)R;
+    const size_t o100 = (size_t)idx100 * (size_t)R;
+    const size_t o101 = (size_t)idx101 * (size_t)R;
+    const size_t o110 = (size_t)idx110 * (size_t)R;
+    const size_t o111 = (size_t)idx111 * (size_t)R;
+
+    const float *V  = tab.val.data();
+    const float *D0 = tab.d0.data();
+    const float *D1 = tab.d1.data();
+    const float *D2 = tab.d2.data();
+
+    for (int p=0; p<R; p++)
+    {
+        val[p] =
+            w000*(double)V[o000+p] + w001*(double)V[o001+p] +
+            w010*(double)V[o010+p] + w011*(double)V[o011+p] +
+            w100*(double)V[o100+p] + w101*(double)V[o101+p] +
+            w110*(double)V[o110+p] + w111*(double)V[o111+p];
+
+        d0[p] =
+            w000*(double)D0[o000+p] + w001*(double)D0[o001+p] +
+            w010*(double)D0[o010+p] + w011*(double)D0[o011+p] +
+            w100*(double)D0[o100+p] + w101*(double)D0[o101+p] +
+            w110*(double)D0[o110+p] + w111*(double)D0[o111+p];
+
+        d1[p] =
+            w000*(double)D1[o000+p] + w001*(double)D1[o001+p] +
+            w010*(double)D1[o010+p] + w011*(double)D1[o011+p] +
+            w100*(double)D1[o100+p] + w101*(double)D1[o101+p] +
+            w110*(double)D1[o110+p] + w111*(double)D1[o111+p];
+
+        d2[p] =
+            w000*(double)D2[o000+p] + w001*(double)D2[o001+p] +
+            w010*(double)D2[o010+p] + w011*(double)D2[o011+p] +
+            w100*(double)D2[o100+p] + w101*(double)D2[o101+p] +
+            w110*(double)D2[o110+p] + w111*(double)D2[o111+p];
+    }
+}
+#endif
+
+#ifdef TABULATION
+void chimesFF::compute_4B_svd4x2_tab(const vector<double> & dx, const vector<double> & dr, const vector<int> & typ_idxs, vector<double> & force, vector<double> & stress, double & energy, chimes4BTmp & tmp)
+{
+    vector<double> dummy_force_scalar(6);
+    compute_4B_svd4x2_tab(dx, dr, typ_idxs, force, stress, energy, tmp, dummy_force_scalar);
+}
+#endif
+
+#ifdef TABULATION
+void chimesFF::compute_4B_svd4x2_tab(const vector<double> & dx, const vector<double> & dr, const vector<int> & typ_idxs, vector<double> & force, vector<double> & stress, double & energy, chimes4BTmp & tmp, vector<double> & force_scalar_in)
+{
+    const int npairs = 6;
+
+    int idx = typ_idxs[0]*natmtyps*natmtyps*natmtyps
+            + typ_idxs[1]*natmtyps*natmtyps
+            + typ_idxs[2]*natmtyps
+            + typ_idxs[3];
+
+    int quadidx = atom_int_quad_map[idx];
+    if (quadidx < 0)
+        return;
+
+    if ((int)tab_4b_svd4x2_rank.size() <= quadidx || tab_4b_svd4x2_rank[quadidx] <= 0)
+    {
+#ifdef FINGERPRINT
+        vector<vector<double>> dummy_clusters_4b;
+        compute_4B(dx, dr, typ_idxs, force, stress, energy, tmp, force_scalar_in, dummy_clusters_4b, false);
+#else
+        compute_4B(dx, dr, typ_idxs, force, stress, energy, tmp, force_scalar_in);
+#endif
+        return;
+    }
+
+    vector<int> &mapped_pair_idx = pair_int_quad_map[idx];
+
+    for (int p=0; p<npairs; p++)
+    {
+        if (dx[p] >= chimes_4b_cutoff[quadidx][1][mapped_pair_idx[p]])
+            return;
+    }
+
+    int param_to_runtime[6];
+
+    for (int r=0; r<6; r++)
+        param_to_runtime[mapped_pair_idx[r]] = r;
+
+    int canon_to_runtime[6];
+
+    for (int c=0; c<6; c++)
+    {
+        int pslot;
+
+        if ((int)tab_4b_svd4x2_canon_to_param[quadidx].size() == 6)
+            pslot = tab_4b_svd4x2_canon_to_param[quadidx][c];
+        else
+            pslot = c;
+
+        canon_to_runtime[c] = param_to_runtime[pslot];
+    }
+
+    double rleft[4];
+    double rright[2];
+
+    rleft[0] = dx[canon_to_runtime[0]];
+    rleft[1] = dx[canon_to_runtime[1]];
+    rleft[2] = dx[canon_to_runtime[2]];
+    rleft[3] = dx[canon_to_runtime[3]];
+
+    rright[0] = dx[canon_to_runtime[4]];
+    rright[1] = dx[canon_to_runtime[5]];
+
+    const SVD4x2SideTable &left_tab  = tab_4b_svd4x2_left[quadidx];
+    const SVD4x2SideTable &right_tab = tab_4b_svd4x2_right[quadidx];
+
+    int R = tab_4b_svd4x2_rank[quadidx];
+
+    tmp.resize_svd4_rank(R);
+
+    double *L  = tmp.svd4_L.data();
+    double *L0 = tmp.svd4_L0.data();
+    double *L1 = tmp.svd4_L1.data();
+    double *L2 = tmp.svd4_L2.data();
+    double *L3 = tmp.svd4_L3.data();
+
+    double *RR = tmp.svd4_R.data();
+    double *R0 = tmp.svd4_R0.data();
+    double *R1 = tmp.svd4_R1.data();
+
+    double *left_blocks[5] = {L, L0, L1, L2, L3};
+    double *right_blocks[3] = {RR, R0, R1};
+
+    interpolateSVD4x2SideLinear(left_tab, rleft, left_blocks);
+    interpolateSVD4x2SideLinear(right_tab, rright, right_blocks);
+
+    double e4 = 0.0;
+
+    double dL0 = 0.0;
+    double dL1 = 0.0;
+    double dL2 = 0.0;
+    double dL3 = 0.0;
+
+    double dR0 = 0.0;
+    double dR1 = 0.0;
+
+    for (int p=0; p<R; p++)
+    {
+        const double lp = L[p];
+        const double rp = RR[p];
+
+        e4  += lp * rp;
+
+        dL0 += L0[p] * rp;
+        dL1 += L1[p] * rp;
+        dL2 += L2[p] * rp;
+        dL3 += L3[p] * rp;
+
+        dR0 += lp * R0[p];
+        dR1 += lp * R1[p];
+    }
+
+    energy += e4;
+
+    double dE_pair[6] = {0.0,0.0,0.0,0.0,0.0,0.0};
+
+    dE_pair[canon_to_runtime[0]] = dL0;
+    dE_pair[canon_to_runtime[1]] = dL1;
+    dE_pair[canon_to_runtime[2]] = dL2;
+    dE_pair[canon_to_runtime[3]] = dL3;
+    dE_pair[canon_to_runtime[4]] = dR0;
+    dE_pair[canon_to_runtime[5]] = dR1;
+
+    double force_scalar[6];
+
+    for (int p=0; p<6; p++)
+        force_scalar[p] = dE_pair[p] / dx[p];
+
+#ifdef USE_DISTANCE_TENSOR
+    double dr2[CHDIM*CHDIM*npairs*npairs];
+    init_distance_tensor(dr2, dr, npairs);
+#endif
+
+    // ij
+    force[0*CHDIM+0] += force_scalar[0] * dr[0*CHDIM+0];
+    force[0*CHDIM+1] += force_scalar[0] * dr[0*CHDIM+1];
+    force[0*CHDIM+2] += force_scalar[0] * dr[0*CHDIM+2];
+    force[1*CHDIM+0] -= force_scalar[0] * dr[0*CHDIM+0];
+    force[1*CHDIM+1] -= force_scalar[0] * dr[0*CHDIM+1];
+    force[1*CHDIM+2] -= force_scalar[0] * dr[0*CHDIM+2];
+
+    // ik
+    force[0*CHDIM+0] += force_scalar[1] * dr[1*CHDIM+0];
+    force[0*CHDIM+1] += force_scalar[1] * dr[1*CHDIM+1];
+    force[0*CHDIM+2] += force_scalar[1] * dr[1*CHDIM+2];
+    force[2*CHDIM+0] -= force_scalar[1] * dr[1*CHDIM+0];
+    force[2*CHDIM+1] -= force_scalar[1] * dr[1*CHDIM+1];
+    force[2*CHDIM+2] -= force_scalar[1] * dr[1*CHDIM+2];
+
+    // il
+    force[0*CHDIM+0] += force_scalar[2] * dr[2*CHDIM+0];
+    force[0*CHDIM+1] += force_scalar[2] * dr[2*CHDIM+1];
+    force[0*CHDIM+2] += force_scalar[2] * dr[2*CHDIM+2];
+    force[3*CHDIM+0] -= force_scalar[2] * dr[2*CHDIM+0];
+    force[3*CHDIM+1] -= force_scalar[2] * dr[2*CHDIM+1];
+    force[3*CHDIM+2] -= force_scalar[2] * dr[2*CHDIM+2];
+
+    // jk
+    force[1*CHDIM+0] += force_scalar[3] * dr[3*CHDIM+0];
+    force[1*CHDIM+1] += force_scalar[3] * dr[3*CHDIM+1];
+    force[1*CHDIM+2] += force_scalar[3] * dr[3*CHDIM+2];
+    force[2*CHDIM+0] -= force_scalar[3] * dr[3*CHDIM+0];
+    force[2*CHDIM+1] -= force_scalar[3] * dr[3*CHDIM+1];
+    force[2*CHDIM+2] -= force_scalar[3] * dr[3*CHDIM+2];
+
+    // jl
+    force[1*CHDIM+0] += force_scalar[4] * dr[4*CHDIM+0];
+    force[1*CHDIM+1] += force_scalar[4] * dr[4*CHDIM+1];
+    force[1*CHDIM+2] += force_scalar[4] * dr[4*CHDIM+2];
+    force[3*CHDIM+0] -= force_scalar[4] * dr[4*CHDIM+0];
+    force[3*CHDIM+1] -= force_scalar[4] * dr[4*CHDIM+1];
+    force[3*CHDIM+2] -= force_scalar[4] * dr[4*CHDIM+2];
+
+    // kl
+    force[2*CHDIM+0] += force_scalar[5] * dr[5*CHDIM+0];
+    force[2*CHDIM+1] += force_scalar[5] * dr[5*CHDIM+1];
+    force[2*CHDIM+2] += force_scalar[5] * dr[5*CHDIM+2];
+    force[3*CHDIM+0] -= force_scalar[5] * dr[5*CHDIM+0];
+    force[3*CHDIM+1] -= force_scalar[5] * dr[5*CHDIM+1];
+    force[3*CHDIM+2] -= force_scalar[5] * dr[5*CHDIM+2];
+
+#ifdef USE_DISTANCE_TENSOR
+    for (int p=0; p<6; p++)
+    {
+        stress[0] -= force_scalar[p] * dr2_4B(dr2,p,0,p,0);
+        stress[1] -= force_scalar[p] * dr2_4B(dr2,p,0,p,1);
+        stress[2] -= force_scalar[p] * dr2_4B(dr2,p,0,p,2);
+        stress[3] -= force_scalar[p] * dr2_4B(dr2,p,1,p,1);
+        stress[4] -= force_scalar[p] * dr2_4B(dr2,p,1,p,2);
+        stress[5] -= force_scalar[p] * dr2_4B(dr2,p,2,p,2);
+    }
+#else
+    for (int p=0; p<6; p++)
+    {
+        stress[0] -= force_scalar[p] * dr[p*CHDIM+0] * dr[p*CHDIM+0];
+        stress[1] -= force_scalar[p] * dr[p*CHDIM+0] * dr[p*CHDIM+1];
+        stress[2] -= force_scalar[p] * dr[p*CHDIM+0] * dr[p*CHDIM+2];
+        stress[3] -= force_scalar[p] * dr[p*CHDIM+1] * dr[p*CHDIM+1];
+        stress[4] -= force_scalar[p] * dr[p*CHDIM+1] * dr[p*CHDIM+2];
+        stress[5] -= force_scalar[p] * dr[p*CHDIM+2] * dr[p*CHDIM+2];
+    }
+#endif
+
+    for (int p=0; p<6; p++)
+        force_scalar_in[p] = force_scalar[p];
+}
+#endif
+
+#ifdef TABULATION
+void chimesFF::compute_4B_svd3x3_tab(const vector<double> & dx, const vector<double> & dr, const vector<int> & typ_idxs, vector<double> & force, vector<double> & stress, double & energy, chimes4BTmp & tmp)
+{
+    vector<double> dummy_force_scalar(6);
+    compute_4B_svd3x3_tab(dx, dr, typ_idxs, force, stress, energy, tmp, dummy_force_scalar);
+}
+#endif
+
+#ifdef TABULATION
+void chimesFF::compute_4B_svd3x3_tab(const vector<double> & dx, const vector<double> & dr, const vector<int> & typ_idxs, vector<double> & force, vector<double> & stress, double & energy, chimes4BTmp & tmp, vector<double> & force_scalar_in)
+{
+    const int npairs = 6;
+
+    const int idx = typ_idxs[0]*natmtyps*natmtyps*natmtyps
+                  + typ_idxs[1]*natmtyps*natmtyps
+                  + typ_idxs[2]*natmtyps
+                  + typ_idxs[3];
+
+    const int quadidx = atom_int_quad_map[idx];
+
+    if (quadidx < 0)
+        return;
+
+    if ((int)tab_4b_svd3x3_rank.size() <= quadidx || tab_4b_svd3x3_rank[quadidx] <= 0)
+    {
+#ifdef FINGERPRINT
+        vector<vector<double>> dummy_clusters_4b;
+        compute_4B(dx, dr, typ_idxs, force, stress, energy, tmp, force_scalar_in, dummy_clusters_4b, false);
+#else
+        compute_4B(dx, dr, typ_idxs, force, stress, energy, tmp, force_scalar_in);
+#endif
+        return;
+    }
+
+    vector<int> &mapped_pair_idx = pair_int_quad_map[idx];
+
+    // Cutoff check.
+    for (int p=0; p<npairs; p++)
+    {
+        if (dx[p] >= chimes_4b_cutoff[quadidx][1][mapped_pair_idx[p]])
+            return;
+    }
+
+    // Build canonical-to-runtime map.
+    int param_to_runtime[6];
+
+    for (int r=0; r<6; r++)
+        param_to_runtime[mapped_pair_idx[r]] = r;
+
+    int canon_to_runtime[6];
+
+    for (int c=0; c<6; c++)
+    {
+        int pslot;
+
+        if ((int)tab_4b_svd3x3_canon_to_param[quadidx].size() == 6)
+            pslot = tab_4b_svd3x3_canon_to_param[quadidx][c];
+        else
+            pslot = c;
+
+        canon_to_runtime[c] = param_to_runtime[pslot];
+    }
+
+    // Canonical slots on each side of the 3|3 cut, as written in the metadata
+    // by SVD-SGR-3x3.py (default left = 0,1,3 ; right = 2,4,5).
+    // (Previously this path assumed 0,1,2 | 3,4,5, which does not match the
+    // generator and gave wrong energies/forces whenever triplet reuse was off.)
+    int left_dims[3]  = {0, 1, 3};
+    int right_dims[3] = {2, 4, 5};
+
+    if ((int)tab_4b_svd3x3_left_dims.size() > quadidx && (int)tab_4b_svd3x3_left_dims[quadidx].size() == 3)
+        for (int q = 0; q < 3; q++)
+            left_dims[q] = tab_4b_svd3x3_left_dims[quadidx][q];
+
+    if ((int)tab_4b_svd3x3_right_dims.size() > quadidx && (int)tab_4b_svd3x3_right_dims[quadidx].size() == 3)
+        for (int q = 0; q < 3; q++)
+            right_dims[q] = tab_4b_svd3x3_right_dims[quadidx][q];
+
+    double rleft[3];
+    double rright[3];
+
+    for (int q = 0; q < 3; q++)
+    {
+        rleft[q]  = dx[canon_to_runtime[left_dims[q]]];
+        rright[q] = dx[canon_to_runtime[right_dims[q]]];
+    }
+
+    const SVD3x3SideTable &left_tab  = tab_4b_svd3x3_left[quadidx];
+    const SVD3x3SideTable &right_tab = tab_4b_svd3x3_right[quadidx];
+
+    const int R = tab_4b_svd3x3_rank[quadidx];
+
+    if (left_tab.rank != R || right_tab.rank != R)
+    {
+        cout << "ERROR: SVD3X3 rank mismatch for quad type "
+             << quadidx << endl;
+        exit(0);
+    }
+
+    // Reuse scratch memory instead of allocating vectors every call.
+    tmp.resize_svd_rank(R);
+
+    double *X  = tmp.svd_X.data();
+    double *X0 = tmp.svd_X0.data();
+    double *X1 = tmp.svd_X1.data();
+    double *X2 = tmp.svd_X2.data();
+
+    double *Y  = tmp.svd_Y.data();
+    double *Y0 = tmp.svd_Y0.data();
+    double *Y1 = tmp.svd_Y1.data();
+    double *Y2 = tmp.svd_Y2.data();
+
+    interpolateSVD3x3SideLinear(left_tab, rleft, X, X0, X1, X2);
+
+    interpolateSVD3x3SideLinear(right_tab, rright, Y, Y0, Y1, Y2);
+
+    double e4  = 0.0;
+
+    double dL0 = 0.0;
+    double dL1 = 0.0;
+    double dL2 = 0.0;
+
+    double dR0 = 0.0;
+    double dR1 = 0.0;
+    double dR2 = 0.0;
+
+    for (int p=0; p<R; p++)
+    {
+        const double xp  = X[p];
+        const double yp  = Y[p];
+
+        e4  += xp    * yp;
+
+        dL0 += X0[p] * yp;
+        dL1 += X1[p] * yp;
+        dL2 += X2[p] * yp;
+
+        dR0 += xp    * Y0[p];
+        dR1 += xp    * Y1[p];
+        dR2 += xp    * Y2[p];
+    }
+
+    energy += e4;
+
+    double dE_pair[6] = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+
+    dE_pair[canon_to_runtime[left_dims[0]]]  = dL0;
+    dE_pair[canon_to_runtime[left_dims[1]]]  = dL1;
+    dE_pair[canon_to_runtime[left_dims[2]]]  = dL2;
+
+    dE_pair[canon_to_runtime[right_dims[0]]] = dR0;
+    dE_pair[canon_to_runtime[right_dims[1]]] = dR1;
+    dE_pair[canon_to_runtime[right_dims[2]]] = dR2;
+
+    double force_scalar[6];
+
+    for (int p=0; p<6; p++)
+        force_scalar[p] = dE_pair[p] / dx[p];
+
+#ifdef USE_DISTANCE_TENSOR
+    double dr2[CHDIM*CHDIM*npairs*npairs];
+    init_distance_tensor(dr2, dr, npairs);
+#endif
+
+    // ij
+    force[0*CHDIM+0] += force_scalar[0] * dr[0*CHDIM+0];
+    force[0*CHDIM+1] += force_scalar[0] * dr[0*CHDIM+1];
+    force[0*CHDIM+2] += force_scalar[0] * dr[0*CHDIM+2];
+    force[1*CHDIM+0] -= force_scalar[0] * dr[0*CHDIM+0];
+    force[1*CHDIM+1] -= force_scalar[0] * dr[0*CHDIM+1];
+    force[1*CHDIM+2] -= force_scalar[0] * dr[0*CHDIM+2];
+
+    // ik
+    force[0*CHDIM+0] += force_scalar[1] * dr[1*CHDIM+0];
+    force[0*CHDIM+1] += force_scalar[1] * dr[1*CHDIM+1];
+    force[0*CHDIM+2] += force_scalar[1] * dr[1*CHDIM+2];
+    force[2*CHDIM+0] -= force_scalar[1] * dr[1*CHDIM+0];
+    force[2*CHDIM+1] -= force_scalar[1] * dr[1*CHDIM+1];
+    force[2*CHDIM+2] -= force_scalar[1] * dr[1*CHDIM+2];
+
+    // il
+    force[0*CHDIM+0] += force_scalar[2] * dr[2*CHDIM+0];
+    force[0*CHDIM+1] += force_scalar[2] * dr[2*CHDIM+1];
+    force[0*CHDIM+2] += force_scalar[2] * dr[2*CHDIM+2];
+    force[3*CHDIM+0] -= force_scalar[2] * dr[2*CHDIM+0];
+    force[3*CHDIM+1] -= force_scalar[2] * dr[2*CHDIM+1];
+    force[3*CHDIM+2] -= force_scalar[2] * dr[2*CHDIM+2];
+
+    // jk
+    force[1*CHDIM+0] += force_scalar[3] * dr[3*CHDIM+0];
+    force[1*CHDIM+1] += force_scalar[3] * dr[3*CHDIM+1];
+    force[1*CHDIM+2] += force_scalar[3] * dr[3*CHDIM+2];
+    force[2*CHDIM+0] -= force_scalar[3] * dr[3*CHDIM+0];
+    force[2*CHDIM+1] -= force_scalar[3] * dr[3*CHDIM+1];
+    force[2*CHDIM+2] -= force_scalar[3] * dr[3*CHDIM+2];
+
+    // jl
+    force[1*CHDIM+0] += force_scalar[4] * dr[4*CHDIM+0];
+    force[1*CHDIM+1] += force_scalar[4] * dr[4*CHDIM+1];
+    force[1*CHDIM+2] += force_scalar[4] * dr[4*CHDIM+2];
+    force[3*CHDIM+0] -= force_scalar[4] * dr[4*CHDIM+0];
+    force[3*CHDIM+1] -= force_scalar[4] * dr[4*CHDIM+1];
+    force[3*CHDIM+2] -= force_scalar[4] * dr[4*CHDIM+2];
+
+    // kl
+    force[2*CHDIM+0] += force_scalar[5] * dr[5*CHDIM+0];
+    force[2*CHDIM+1] += force_scalar[5] * dr[5*CHDIM+1];
+    force[2*CHDIM+2] += force_scalar[5] * dr[5*CHDIM+2];
+    force[3*CHDIM+0] -= force_scalar[5] * dr[5*CHDIM+0];
+    force[3*CHDIM+1] -= force_scalar[5] * dr[5*CHDIM+1];
+    force[3*CHDIM+2] -= force_scalar[5] * dr[5*CHDIM+2];
+
+#ifdef USE_DISTANCE_TENSOR
+    for (int p=0; p<6; p++)
+    {
+        stress[0] -= force_scalar[p] * dr2_4B(dr2,p,0,p,0);
+        stress[1] -= force_scalar[p] * dr2_4B(dr2,p,0,p,1);
+        stress[2] -= force_scalar[p] * dr2_4B(dr2,p,0,p,2);
+        stress[3] -= force_scalar[p] * dr2_4B(dr2,p,1,p,1);
+        stress[4] -= force_scalar[p] * dr2_4B(dr2,p,1,p,2);
+        stress[5] -= force_scalar[p] * dr2_4B(dr2,p,2,p,2);
+    }
+#else
+    for (int p=0; p<6; p++)
+    {
+        stress[0] -= force_scalar[p] * dr[p*CHDIM+0] * dr[p*CHDIM+0];
+        stress[1] -= force_scalar[p] * dr[p*CHDIM+0] * dr[p*CHDIM+1];
+        stress[2] -= force_scalar[p] * dr[p*CHDIM+0] * dr[p*CHDIM+2];
+        stress[3] -= force_scalar[p] * dr[p*CHDIM+1] * dr[p*CHDIM+1];
+        stress[4] -= force_scalar[p] * dr[p*CHDIM+1] * dr[p*CHDIM+2];
+        stress[5] -= force_scalar[p] * dr[p*CHDIM+2] * dr[p*CHDIM+2];
+    }
+#endif
+
+    for (int p=0; p<6; p++)
+        force_scalar_in[p] = force_scalar[p];
+}
+#endif
+
+static inline void chimes_accumulate_4b_force_stress_from_scalars(const std::vector<double> & dr, const double *fs, std::vector<double> & force, std::vector<double> & stress)
+{
+    // Runtime pair order:
+    //   0 = ij
+    //   1 = ik
+    //   2 = il
+    //   3 = jk
+    //   4 = jl
+    //   5 = kl
+
+    // ij
+    for (int a = 0; a < CHDIM; a++)
+    {
+        force[0*CHDIM+a] += fs[0] * dr[0*CHDIM+a];
+        force[1*CHDIM+a] -= fs[0] * dr[0*CHDIM+a];
+    }
+
+    // ik
+    for (int a = 0; a < CHDIM; a++)
+    {
+        force[0*CHDIM+a] += fs[1] * dr[1*CHDIM+a];
+        force[2*CHDIM+a] -= fs[1] * dr[1*CHDIM+a];
+    }
+
+    // il
+    for (int a = 0; a < CHDIM; a++)
+    {
+        force[0*CHDIM+a] += fs[2] * dr[2*CHDIM+a];
+        force[3*CHDIM+a] -= fs[2] * dr[2*CHDIM+a];
+    }
+
+    // jk
+    for (int a = 0; a < CHDIM; a++)
+    {
+        force[1*CHDIM+a] += fs[3] * dr[3*CHDIM+a];
+        force[2*CHDIM+a] -= fs[3] * dr[3*CHDIM+a];
+    }
+
+    // jl
+    for (int a = 0; a < CHDIM; a++)
+    {
+        force[1*CHDIM+a] += fs[4] * dr[4*CHDIM+a];
+        force[3*CHDIM+a] -= fs[4] * dr[4*CHDIM+a];
+    }
+
+    // kl
+    for (int a = 0; a < CHDIM; a++)
+    {
+        force[2*CHDIM+a] += fs[5] * dr[5*CHDIM+a];
+        force[3*CHDIM+a] -= fs[5] * dr[5*CHDIM+a];
+    }
+
+    for (int p = 0; p < 6; p++)
+    {
+        const double *rp = &dr[p*CHDIM];
+
+        stress[0] -= fs[p] * rp[0] * rp[0];
+        stress[1] -= fs[p] * rp[0] * rp[1];
+        stress[2] -= fs[p] * rp[0] * rp[2];
+        stress[3] -= fs[p] * rp[1] * rp[1];
+        stress[4] -= fs[p] * rp[1] * rp[2];
+        stress[5] -= fs[p] * rp[2] * rp[2];
+    }
+}
+
+#ifdef TABULATION
+static inline bool chimes_triplet_dx_from_runtime_slot(int runtime_slot, const std::vector<double> & dx_trip_013, double & r)
+{
+    // dx_trip_013:
+    //   [0] = ij, runtime slot 0
+    //   [1] = ik, runtime slot 1
+    //   [2] = jk, runtime slot 3
+    if (runtime_slot == 0)
+    {
+        r = dx_trip_013[0];
+        return true;
+    }
+
+    if (runtime_slot == 1)
+    {
+        r = dx_trip_013[1];
+        return true;
+    }
+
+    if (runtime_slot == 3)
+    {
+        r = dx_trip_013[2];
+        return true;
+    }
+
+    return false;
+}
+
+static inline bool chimes_runtime_slot_is_triplet_side(int runtime_slot)
+{
+    return runtime_slot == 0 || runtime_slot == 1 || runtime_slot == 3;
+}
+
+static inline bool chimes_runtime_slot_is_l_side(int runtime_slot)
+{
+    return runtime_slot == 2 || runtime_slot == 4 || runtime_slot == 5;
+}
+#endif
+
+
+#ifdef TABULATION
+// -----------------------------------------------------------------------------
+// CP helpers (shared by CP-direct and CP-table paths)
+// -----------------------------------------------------------------------------
+const int * chimesFF::cp_canon_to_runtime(int idx, const std::vector<std::vector<int>> & canon_to_param, std::vector<std::array<int,6>> & cache)
+{
+    if (cache.size() != pair_int_quad_map.size())
+    {
+        std::array<int,6> unset;
+        unset.fill(-1);
+        cache.assign(pair_int_quad_map.size(), unset);
+    }
+
+    std::array<int,6> & c2r = cache[idx];
+
+    if (c2r[0] < 0)
+    {
+        const int quadidx = atom_int_quad_map[idx];
+        const std::vector<int> & mp = pair_int_quad_map[idx];
+
+        int param_to_runtime[6];
+        for (int r = 0; r < 6; r++)
+            param_to_runtime[mp[r]] = r;
+
+        for (int c = 0; c < 6; c++)
+        {
+            const int pslot = ((int)canon_to_param.size() > quadidx && (int)canon_to_param[quadidx].size() == 6)
+                            ? canon_to_param[quadidx][c] : c;
+            c2r[c] = param_to_runtime[pslot];
+        }
+    }
+    return c2r.data();
+}
+
+void chimesFF::cp4_contract(const double * const X[6], const double * const D[6], int R, double & E, double dE[6])
+{
+    const double * __restrict x0 = X[0], * __restrict x1 = X[1], * __restrict x2 = X[2];
+    const double * __restrict x3 = X[3], * __restrict x4 = X[4], * __restrict x5 = X[5];
+    const double * __restrict d0 = D[0], * __restrict d1 = D[1], * __restrict d2 = D[2];
+    const double * __restrict d3 = D[3], * __restrict d4 = D[4], * __restrict d5 = D[5];
+
+    double e = 0, g0 = 0, g1 = 0, g2 = 0, g3 = 0, g4 = 0, g5 = 0;
+
+    for (int q = 0; q < R; q++)
+    {
+        const double a01 = x0[q] * x1[q];
+        const double a23 = x2[q] * x3[q];
+        const double a45 = x4[q] * x5[q];
+        const double a0123 = a01 * a23;
+        const double a2345 = a23 * a45;
+        const double a0145 = a01 * a45;
+
+        e  += a0123 * a45;
+        g0 += d0[q] * x1[q] * a2345;
+        g1 += x0[q] * d1[q] * a2345;
+        g2 += d2[q] * x3[q] * a0145;
+        g3 += x2[q] * d3[q] * a0145;
+        g4 += d4[q] * x5[q] * a0123;
+        g5 += x4[q] * d5[q] * a0123;
+    }
+
+    E = e;
+    dE[0] = g0; dE[1] = g1; dE[2] = g2; dE[3] = g3; dE[4] = g4; dE[5] = g5;
+}
+#endif
+
+#ifdef TABULATION
+bool chimesFF::prepare_4B_cp_tab_triplet_reuse(const std::vector<double> & dx_trip_013, const std::vector<int> & typ_idxs, chimes4BTmp & tmp, chimes4BTripletReuseTmp & reuse)
+{
+    reuse.clear();
+
+    const int idx =
+        typ_idxs[0]*natmtyps*natmtyps*natmtyps +
+        typ_idxs[1]*natmtyps*natmtyps +
+        typ_idxs[2]*natmtyps +
+        typ_idxs[3];
+
+    if (idx < 0 || idx >= (int)atom_int_quad_map.size())
+        return false;
+
+    const int quadidx = atom_int_quad_map[idx];
+
+    if (quadidx < 0)
+        return false;
+
+    if ((int)tab_4b_cp_rank.size() <= quadidx || tab_4b_cp_rank[quadidx] <= 0)
+        return false;
+
+    if ((int)tab_4b_cp_canon_to_param.size() <= quadidx || (int)tab_4b_cp_canon_to_param[quadidx].size() != 6)
+        return false;
+
+    if ((int)pair_int_quad_map.size() <= idx || (int)pair_int_quad_map[idx].size() != 6)
+        return false;
+
+    std::vector<int> & mapped_pair_idx = pair_int_quad_map[idx];
+
+    // Triplet-side 4B cutoff check:
+    // runtime 0 = ij, runtime 1 = ik, runtime 3 = jk
+    if (dx_trip_013[0] >= chimes_4b_cutoff[quadidx][1][mapped_pair_idx[0]])
+        return false;
+
+    if (dx_trip_013[1] >= chimes_4b_cutoff[quadidx][1][mapped_pair_idx[1]])
+        return false;
+
+    if (dx_trip_013[2] >= chimes_4b_cutoff[quadidx][1][mapped_pair_idx[3]])
+        return false;
+
+    int param_to_runtime[6];
+
+    for (int rslot = 0; rslot < 6; rslot++)
+        param_to_runtime[mapped_pair_idx[rslot]] = rslot;
+
+    int canon_to_runtime[6];
+
+    for (int c = 0; c < 6; c++)
+    {
+        const int pslot = tab_4b_cp_canon_to_param[quadidx][c];
+        canon_to_runtime[c] = param_to_runtime[pslot];
+    }
+
+    int left_canon[3];
+    int right_canon[3];
+
+    int nleft = 0;
+    int nright = 0;
+
+    for (int c = 0; c < 6; c++)
+    {
+        const int rslot = canon_to_runtime[c];
+
+        if (chimes_runtime_slot_is_triplet_side(rslot))
+        {
+            if (nleft >= 3)
+                return false;
+
+            left_canon[nleft++] = c;
+        }
+        else if (chimes_runtime_slot_is_l_side(rslot))
+        {
+            if (nright >= 3)
+                return false;
+
+            right_canon[nright++] = c;
+        }
+        else
+        {
+            return false;
+        }
+    }
+
+    if (nleft != 3 || nright != 3)
+        return false;
+
+    const int R = tab_4b_cp_rank[quadidx];
+
+    tmp.resize_cp_rank(R);
+
+    double *X[3] =
+    {
+        tmp.cp_val[0].data(),
+        tmp.cp_val[1].data(),
+        tmp.cp_val[2].data()
+    };
+
+    double *D[3] =
+    {
+        tmp.cp_der[0].data(),
+        tmp.cp_der[1].data(),
+        tmp.cp_der[2].data()
+    };
+
+    for (int a = 0; a < 3; a++)
+    {
+        const int c = left_canon[a];
+        const int rslot = canon_to_runtime[c];
+
+        double r;
+
+        if (!chimes_triplet_dx_from_runtime_slot(rslot, dx_trip_013, r))
+            return false;
+
+        interpolateCP1DLinear(tab_4b_cp_slot[quadidx][c], r, X[a], D[a], chimes_4b_cutoff[quadidx][1][tab_4b_cp_canon_to_param[quadidx][c]]);
+    }
+
+    reuse.valid = true;
+    reuse.use_svd3x3 = false;
+    reuse.use_cp_tab = true;
+    reuse.use_cp_direct = false;
+
+    reuse.quadidx = quadidx;
+    reuse.type_l_context = typ_idxs[3];
+    reuse.rank = R;
+
+    for (int a = 0; a < 3; a++)
+    {
+        reuse.left_runtime[a] = canon_to_runtime[left_canon[a]];
+        reuse.right_runtime[a] = canon_to_runtime[right_canon[a]];
+    }
+
+    reuse.X.resize(R);
+    reuse.X0.resize(R);
+    reuse.X1.resize(R);
+    reuse.X2.resize(R);
+
+    for (int q = 0; q < R; q++)
+    {
+        const double x0 = X[0][q];
+        const double x1 = X[1][q];
+        const double x2 = X[2][q];
+
+        const double d0 = D[0][q];
+        const double d1 = D[1][q];
+        const double d2 = D[2][q];
+
+        reuse.X[q]  = x0 * x1 * x2;
+        reuse.X0[q] = d0 * x1 * x2;
+        reuse.X1[q] = x0 * d1 * x2;
+        reuse.X2[q] = x0 * x1 * d2;
+    }
+
+    return true;
+}
+#endif
+
+#ifdef TABULATION
+void chimesFF::compute_4B_cp_tab_from_triplet_reuse(const std::vector<double> & dx, const std::vector<double> & dr, const std::vector<int> & typ_idxs, const chimes4BTripletReuseTmp & reuse, std::vector<double> & force, std::vector<double> & stress, double & energy, chimes4BTmp & tmp)
+{
+    if (!reuse.valid || !reuse.use_cp_tab)
+        return;
+
+    const int quadidx = reuse.quadidx;
+
+    if (quadidx < 0)
+        return;
+
+    const int idx =
+        typ_idxs[0]*natmtyps*natmtyps*natmtyps +
+        typ_idxs[1]*natmtyps*natmtyps +
+        typ_idxs[2]*natmtyps +
+        typ_idxs[3];
+
+    if (idx < 0 || idx >= (int)pair_int_quad_map.size())
+        return;
+
+    if ((int)pair_int_quad_map[idx].size() != 6)
+        return;
+
+    std::vector<int> & mapped_pair_idx = pair_int_quad_map[idx];
+
+    for (int p = 0; p < 6; p++)
+    {
+        if (dx[p] >= chimes_4b_cutoff[quadidx][1][mapped_pair_idx[p]])
+            return;
+    }
+
+    const int R = reuse.rank;
+
+    if (R <= 0)
+        return;
+
+    int param_to_runtime[6];
+
+    for (int rslot = 0; rslot < 6; rslot++)
+        param_to_runtime[mapped_pair_idx[rslot]] = rslot;
+
+    int canon_to_runtime[6];
+    int runtime_to_canon[6];
+
+    for (int c = 0; c < 6; c++)
+    {
+        const int pslot = tab_4b_cp_canon_to_param[quadidx][c];
+        const int rslot = param_to_runtime[pslot];
+
+        canon_to_runtime[c] = rslot;
+        runtime_to_canon[rslot] = c;
+    }
+
+    tmp.resize_cp_rank(R);
+
+    double *Y[3] =
+    {
+        tmp.cp_val[0].data(),
+        tmp.cp_val[1].data(),
+        tmp.cp_val[2].data()
+    };
+
+    double *DY[3] =
+    {
+        tmp.cp_der[0].data(),
+        tmp.cp_der[1].data(),
+        tmp.cp_der[2].data()
+    };
+
+    for (int a = 0; a < 3; a++)
+    {
+        const int rslot = reuse.right_runtime[a];
+        const int c = runtime_to_canon[rslot];
+
+        interpolateCP1DLinear(tab_4b_cp_slot[quadidx][c], dx[rslot], Y[a], DY[a], chimes_4b_cutoff[quadidx][1][tab_4b_cp_canon_to_param[quadidx][c]]);
+    }
+
+    double dE_pair[6] =
+    {
+        0.0, 0.0, 0.0, 0.0, 0.0, 0.0
+    };
+
+    double e4 = 0.0;
+    double gl0 = 0.0, gl1 = 0.0, gl2 = 0.0;
+    double gr0 = 0.0, gr1 = 0.0, gr2 = 0.0;
+
+    {
+        const double * __restrict LX  = reuse.X.data();
+        const double * __restrict LX0 = reuse.X0.data();
+        const double * __restrict LX1 = reuse.X1.data();
+        const double * __restrict LX2 = reuse.X2.data();
+        const double * __restrict y0p = Y[0];
+        const double * __restrict y1p = Y[1];
+        const double * __restrict y2p = Y[2];
+        const double * __restrict d0p = DY[0];
+        const double * __restrict d1p = DY[1];
+        const double * __restrict d2p = DY[2];
+
+        for (int q = 0; q < R; q++)
+        {
+            const double y12   = y1p[q] * y2p[q];
+            const double Rprod = y0p[q] * y12;
+            const double L     = LX[q];
+
+            e4  += L * Rprod;
+            gl0 += LX0[q] * Rprod;
+            gl1 += LX1[q] * Rprod;
+            gl2 += LX2[q] * Rprod;
+
+            const double Ly0 = L * y0p[q];
+            gr0 += L * d0p[q] * y12;
+            gr1 += Ly0 * d1p[q] * y2p[q];
+            gr2 += Ly0 * y1p[q] * d2p[q];
+        }
+    }
+
+    dE_pair[reuse.left_runtime[0]]  += gl0;
+    dE_pair[reuse.left_runtime[1]]  += gl1;
+    dE_pair[reuse.left_runtime[2]]  += gl2;
+    dE_pair[reuse.right_runtime[0]] += gr0;
+    dE_pair[reuse.right_runtime[1]] += gr1;
+    dE_pair[reuse.right_runtime[2]] += gr2;
+
+    energy += e4;
+
+    double fs[6];
+
+    for (int p = 0; p < 6; p++)
+        fs[p] = dE_pair[p] / dx[p];
+
+    chimes_accumulate_4b_force_stress_from_scalars(dr, fs, force, stress);
+}
+#endif
+
+#ifdef TABULATION
+void chimesFF::eval_4B_cp_direct_slot(int quadidx, int canon_slot, int runtime_slot, double r, const std::vector<int> & typ_idxs, const std::vector<int> & mapped_pair_idx, chimes4BTmp & tmp, double *X, double *D)
+{
+    const int R = tab_4b_cp_direct_rank[quadidx];
+
+    for (int q = 0; q < R; q++)
+    {
+        X[q] = 0.0;
+        D[q] = 0.0;
+    }
+
+    if (canon_slot < 0 || canon_slot >= 6)
+        return;
+
+    if (runtime_slot < 0 || runtime_slot >= 6)
+        return;
+
+    int pair_type = -1;
+
+    if (runtime_slot == 0)
+        pair_type = atom_int_pair_map[typ_idxs[0]*natmtyps + typ_idxs[1]];
+    else if (runtime_slot == 1)
+        pair_type = atom_int_pair_map[typ_idxs[0]*natmtyps + typ_idxs[2]];
+    else if (runtime_slot == 2)
+        pair_type = atom_int_pair_map[typ_idxs[0]*natmtyps + typ_idxs[3]];
+    else if (runtime_slot == 3)
+        pair_type = atom_int_pair_map[typ_idxs[1]*natmtyps + typ_idxs[2]];
+    else if (runtime_slot == 4)
+        pair_type = atom_int_pair_map[typ_idxs[1]*natmtyps + typ_idxs[3]];
+    else if (runtime_slot == 5)
+        pair_type = atom_int_pair_map[typ_idxs[2]*natmtyps + typ_idxs[3]];
+
+    if (pair_type < 0)
+        return;
+
+    const int pslot = mapped_pair_idx[runtime_slot];
+
+    const double rmin = chimes_4b_cutoff[quadidx][0][pslot];
+    const double rmax = chimes_4b_cutoff[quadidx][1][pslot];
+
+    const int order = tab_4b_cp_direct_orders[quadidx][canon_slot];
+
+    std::vector<double> *Tn_ptr[6] =
+    {
+        &tmp.Tn_ij,
+        &tmp.Tn_ik,
+        &tmp.Tn_il,
+        &tmp.Tn_jk,
+        &tmp.Tn_jl,
+        &tmp.Tn_kl
+    };
+
+    std::vector<double> *Tnd_ptr[6] =
+    {
+        &tmp.Tnd_ij,
+        &tmp.Tnd_ik,
+        &tmp.Tnd_il,
+        &tmp.Tnd_jk,
+        &tmp.Tnd_jl,
+        &tmp.Tnd_kl
+    };
+
+    std::vector<double> &Tn  = *Tn_ptr[canon_slot];
+    std::vector<double> &Tnd = *Tnd_ptr[canon_slot];
+
+    if ((int)Tn.size() < order + 1)
+        Tn.resize(order + 1);
+
+    if ((int)Tnd.size() < order + 1)
+        Tnd.resize(order + 1);
+
+    set_cheby_polys(Tn, Tnd, r, morse_var[pair_type], rmin, rmax, order);
+
+    double fcut;
+    double fcutderiv;
+
+    get_fcut(r, rmax, fcut, fcutderiv);
+
+    const std::vector<chimes_tab_real> &A =
+        tab_4b_cp_direct_factor[quadidx][canon_slot];
+
+    for (int p = 0; p <= order; p++)
+    {
+        const double G =
+            fcut * Tn[p];
+
+        const double dG =
+            fcutderiv * Tn[p] +
+            fcut * Tnd[p];
+
+        const size_t off = (size_t)p * (size_t)R;
+
+        for (int q = 0; q < R; q++)
+        {
+            const double a = (double)A[off + (size_t)q];
+
+            X[q] += a * G;
+            D[q] += a * dG;
+        }
+    }
+}
+#endif
+
+#ifdef TABULATION
+bool chimesFF::prepare_4B_cp_direct_triplet_reuse(const std::vector<double> & dx_trip_013, const std::vector<int> & typ_idxs, chimes4BTmp & tmp, chimes4BTripletReuseTmp & reuse)
+{
+    reuse.clear();
+
+    const int idx =
+        typ_idxs[0]*natmtyps*natmtyps*natmtyps +
+        typ_idxs[1]*natmtyps*natmtyps +
+        typ_idxs[2]*natmtyps +
+        typ_idxs[3];
+
+    if (idx < 0 || idx >= (int)atom_int_quad_map.size())
+        return false;
+
+    const int quadidx = atom_int_quad_map[idx];
+
+    if (quadidx < 0)
+        return false;
+
+    if ((int)tab_4b_cp_direct_rank.size() <= quadidx || tab_4b_cp_direct_rank[quadidx] <= 0)
+        return false;
+
+    if ((int)tab_4b_cp_direct_canon_to_param.size() <= quadidx || (int)tab_4b_cp_direct_canon_to_param[quadidx].size() != 6)
+        return false;
+
+    if ((int)tab_4b_cp_direct_orders.size() <= quadidx || (int)tab_4b_cp_direct_orders[quadidx].size() != 6)
+        return false;
+
+    if ((int)tab_4b_cp_direct_factor.size() <= quadidx || (int)tab_4b_cp_direct_factor[quadidx].size() != 6)
+        return false;
+
+    if ((int)pair_int_quad_map.size() <= idx || (int)pair_int_quad_map[idx].size() != 6)
+        return false;
+
+    std::vector<int> & mapped_pair_idx = pair_int_quad_map[idx];
+
+    // Triplet-side 4B cutoff check.
+    if (dx_trip_013[0] >= chimes_4b_cutoff[quadidx][1][mapped_pair_idx[0]])
+        return false;
+
+    if (dx_trip_013[1] >= chimes_4b_cutoff[quadidx][1][mapped_pair_idx[1]])
+        return false;
+
+    if (dx_trip_013[2] >= chimes_4b_cutoff[quadidx][1][mapped_pair_idx[3]])
+        return false;
+
+    int param_to_runtime[6];
+
+    for (int rslot = 0; rslot < 6; rslot++)
+        param_to_runtime[mapped_pair_idx[rslot]] = rslot;
+
+    int canon_to_runtime[6];
+
+    for (int c = 0; c < 6; c++)
+    {
+        const int pslot = tab_4b_cp_direct_canon_to_param[quadidx][c];
+        canon_to_runtime[c] = param_to_runtime[pslot];
+    }
+
+    int left_canon[3];
+    int right_canon[3];
+
+    int nleft = 0;
+    int nright = 0;
+
+    for (int c = 0; c < 6; c++)
+    {
+        const int rslot = canon_to_runtime[c];
+
+        if (chimes_runtime_slot_is_triplet_side(rslot))
+        {
+            if (nleft >= 3)
+                return false;
+
+            left_canon[nleft++] = c;
+        }
+        else if (chimes_runtime_slot_is_l_side(rslot))
+        {
+            if (nright >= 3)
+                return false;
+
+            right_canon[nright++] = c;
+        }
+        else
+        {
+            return false;
+        }
+    }
+
+    if (nleft != 3 || nright != 3)
+        return false;
+
+    const int R = tab_4b_cp_direct_rank[quadidx];
+
+    tmp.resize_cp_rank(R);
+
+    double *X[3] =
+    {
+        tmp.cp_val[0].data(),
+        tmp.cp_val[1].data(),
+        tmp.cp_val[2].data()
+    };
+
+    double *D[3] =
+    {
+        tmp.cp_der[0].data(),
+        tmp.cp_der[1].data(),
+        tmp.cp_der[2].data()
+    };
+
+    for (int a = 0; a < 3; a++)
+    {
+        const int c = left_canon[a];
+        const int rslot = canon_to_runtime[c];
+
+        double r;
+
+        if (!chimes_triplet_dx_from_runtime_slot(rslot, dx_trip_013, r))
+            return false;
+
+        eval_4B_cp_direct_slot(quadidx, c, rslot, r, typ_idxs, mapped_pair_idx, tmp, X[a], D[a]);
+    }
+
+    reuse.valid = true;
+    reuse.use_svd3x3 = false;
+    reuse.use_cp_tab = false;
+    reuse.use_cp_direct = true;
+
+    reuse.quadidx = quadidx;
+    reuse.type_l_context = typ_idxs[3];
+    reuse.rank = R;
+
+    for (int a = 0; a < 3; a++)
+    {
+        reuse.left_runtime[a] = canon_to_runtime[left_canon[a]];
+        reuse.right_runtime[a] = canon_to_runtime[right_canon[a]];
+    }
+
+    reuse.X.resize(R);
+    reuse.X0.resize(R);
+    reuse.X1.resize(R);
+    reuse.X2.resize(R);
+
+    for (int q = 0; q < R; q++)
+    {
+        const double x0 = X[0][q];
+        const double x1 = X[1][q];
+        const double x2 = X[2][q];
+
+        const double d0 = D[0][q];
+        const double d1 = D[1][q];
+        const double d2 = D[2][q];
+
+        reuse.X[q]  = x0 * x1 * x2;
+        reuse.X0[q] = d0 * x1 * x2;
+        reuse.X1[q] = x0 * d1 * x2;
+        reuse.X2[q] = x0 * x1 * d2;
+    }
+
+    return true;
+}
+#endif
+
+#ifdef TABULATION
+void chimesFF::compute_4B_cp_direct_from_triplet_reuse(const std::vector<double> & dx, const std::vector<double> & dr, const std::vector<int> & typ_idxs, const chimes4BTripletReuseTmp & reuse, std::vector<double> & force, std::vector<double> & stress, double & energy, chimes4BTmp & tmp)
+{
+    if (!reuse.valid || !reuse.use_cp_direct)
+        return;
+
+    const int quadidx = reuse.quadidx;
+
+    if (quadidx < 0)
+        return;
+
+    const int idx =
+        typ_idxs[0]*natmtyps*natmtyps*natmtyps +
+        typ_idxs[1]*natmtyps*natmtyps +
+        typ_idxs[2]*natmtyps +
+        typ_idxs[3];
+
+    if (idx < 0 || idx >= (int)pair_int_quad_map.size())
+        return;
+
+    if ((int)pair_int_quad_map[idx].size() != 6)
+        return;
+
+    std::vector<int> & mapped_pair_idx = pair_int_quad_map[idx];
+
+    for (int p = 0; p < 6; p++)
+    {
+        if (dx[p] >= chimes_4b_cutoff[quadidx][1][mapped_pair_idx[p]])
+            return;
+    }
+
+    const int R = reuse.rank;
+
+    if (R <= 0)
+        return;
+
+    int param_to_runtime[6];
+
+    for (int rslot = 0; rslot < 6; rslot++)
+        param_to_runtime[mapped_pair_idx[rslot]] = rslot;
+
+    int canon_to_runtime[6];
+    int runtime_to_canon[6];
+
+    for (int c = 0; c < 6; c++)
+    {
+        const int pslot = tab_4b_cp_direct_canon_to_param[quadidx][c];
+        const int rslot = param_to_runtime[pslot];
+
+        canon_to_runtime[c] = rslot;
+        runtime_to_canon[rslot] = c;
+    }
+
+    tmp.resize_cp_rank(R);
+
+    double *Y[3] =
+    {
+        tmp.cp_val[0].data(),
+        tmp.cp_val[1].data(),
+        tmp.cp_val[2].data()
+    };
+
+    double *DY[3] =
+    {
+        tmp.cp_der[0].data(),
+        tmp.cp_der[1].data(),
+        tmp.cp_der[2].data()
+    };
+
+    for (int a = 0; a < 3; a++)
+    {
+        const int rslot = reuse.right_runtime[a];
+        const int c = runtime_to_canon[rslot];
+
+        eval_4B_cp_direct_slot(quadidx, c, rslot, dx[rslot], typ_idxs, mapped_pair_idx, tmp, Y[a], DY[a]);
+    }
+
+    double dE_pair[6] =
+    {
+        0.0, 0.0, 0.0, 0.0, 0.0, 0.0
+    };
+
+    double e4 = 0.0;
+    double gl0 = 0.0, gl1 = 0.0, gl2 = 0.0;
+    double gr0 = 0.0, gr1 = 0.0, gr2 = 0.0;
+
+    {
+        const double * __restrict LX  = reuse.X.data();
+        const double * __restrict LX0 = reuse.X0.data();
+        const double * __restrict LX1 = reuse.X1.data();
+        const double * __restrict LX2 = reuse.X2.data();
+        const double * __restrict y0p = Y[0];
+        const double * __restrict y1p = Y[1];
+        const double * __restrict y2p = Y[2];
+        const double * __restrict d0p = DY[0];
+        const double * __restrict d1p = DY[1];
+        const double * __restrict d2p = DY[2];
+
+        for (int q = 0; q < R; q++)
+        {
+            const double y12   = y1p[q] * y2p[q];
+            const double Rprod = y0p[q] * y12;
+            const double L     = LX[q];
+
+            e4  += L * Rprod;
+            gl0 += LX0[q] * Rprod;
+            gl1 += LX1[q] * Rprod;
+            gl2 += LX2[q] * Rprod;
+
+            const double Ly0 = L * y0p[q];
+            gr0 += L * d0p[q] * y12;
+            gr1 += Ly0 * d1p[q] * y2p[q];
+            gr2 += Ly0 * y1p[q] * d2p[q];
+        }
+    }
+
+    dE_pair[reuse.left_runtime[0]]  += gl0;
+    dE_pair[reuse.left_runtime[1]]  += gl1;
+    dE_pair[reuse.left_runtime[2]]  += gl2;
+    dE_pair[reuse.right_runtime[0]] += gr0;
+    dE_pair[reuse.right_runtime[1]] += gr1;
+    dE_pair[reuse.right_runtime[2]] += gr2;
+
+    energy += e4;
+
+    double fs[6];
+
+    for (int p = 0; p < 6; p++)
+        fs[p] = dE_pair[p] / dx[p];
+
+    chimes_accumulate_4b_force_stress_from_scalars(dr, fs, force, stress);
+}
+#endif
+
+#ifdef TABULATION
+void chimesFF::compute_4B_cp_direct(const std::vector<double> & dx, const std::vector<double> & dr, const std::vector<int> & typ_idxs, std::vector<double> & force, std::vector<double> & stress, double & energy, chimes4BTmp & tmp)
+{
+    std::vector<double> dummy_force_scalar(6);
+
+    compute_4B_cp_direct(dx, dr, typ_idxs, force, stress, energy, tmp, dummy_force_scalar);
+}
+#endif
+
+#ifdef TABULATION
+void chimesFF::compute_4B_cp_direct(const std::vector<double> & dx, const std::vector<double> & dr, const std::vector<int> & typ_idxs, std::vector<double> & force, std::vector<double> & stress, double & energy, chimes4BTmp & tmp, std::vector<double> & force_scalar_in)
+{
+    const int npairs = 6;
+
+    const int idx =
+        typ_idxs[0] * natmtyps * natmtyps * natmtyps +
+        typ_idxs[1] * natmtyps * natmtyps +
+        typ_idxs[2] * natmtyps +
+        typ_idxs[3];
+
+    const int quadidx = atom_int_quad_map[idx];
+
+    if (quadidx < 0)
+        return;
+
+    if ((int)tab_4b_cp_direct_rank.size() <= quadidx || tab_4b_cp_direct_rank[quadidx] <= 0)
+    {
+#ifdef FINGERPRINT
+        vector<vector<double>> dummy_clusters_4b;
+        compute_4B(dx, dr, typ_idxs, force, stress, energy, tmp, force_scalar_in, dummy_clusters_4b, false);
+#else
+        compute_4B(dx, dr, typ_idxs, force, stress, energy, tmp, force_scalar_in);
+#endif
+        return;
+    }
+
+    std::vector<int> & mapped_pair_idx = pair_int_quad_map[idx];
+
+    // Full 4B cutoff check in runtime slot order.
+    for (int rslot = 0; rslot < npairs; rslot++)
+    {
+        const int pslot = mapped_pair_idx[rslot];
+
+        if (dx[rslot] >= chimes_4b_cutoff[quadidx][1][pslot])
+            return;
+    }
+
+    const int R = tab_4b_cp_direct_rank[quadidx];
+
+    /*
+     * Runtime pair slots:
+     *   0 = ij
+     *   1 = ik
+     *   2 = il
+     *   3 = jk
+     *   4 = jl
+     *   5 = kl
+     *
+     * mapped_pair_idx[rslot] = parameter pair slot.
+     */
+    // Canonical CP slot -> runtime slot (cached per atom-type tuple).
+    const int *canon_to_runtime = cp_canon_to_runtime(idx, tab_4b_cp_direct_canon_to_param, tab_4b_cp_direct_c2r_cache);
+
+    /*
+     * Runtime pair type indices.
+     */
+    int pair_type_runtime[6];
+
+    pair_type_runtime[0] =
+        atom_int_pair_map[typ_idxs[0] * natmtyps + typ_idxs[1]];
+
+    pair_type_runtime[1] =
+        atom_int_pair_map[typ_idxs[0] * natmtyps + typ_idxs[2]];
+
+    pair_type_runtime[2] =
+        atom_int_pair_map[typ_idxs[0] * natmtyps + typ_idxs[3]];
+
+    pair_type_runtime[3] =
+        atom_int_pair_map[typ_idxs[1] * natmtyps + typ_idxs[2]];
+
+    pair_type_runtime[4] =
+        atom_int_pair_map[typ_idxs[1] * natmtyps + typ_idxs[3]];
+
+    pair_type_runtime[5] =
+        atom_int_pair_map[typ_idxs[2] * natmtyps + typ_idxs[3]];
+
+    /*
+     * Scratch:
+     *
+     * tmp.cp_val[c][q] = X_c(q)
+     * tmp.cp_der[c][q] = dX_c(q)/dr_runtime
+     */
+    tmp.resize_cp_rank(R);
+
+    double *X[6] =
+    {
+        tmp.cp_val[0].data(),
+        tmp.cp_val[1].data(),
+        tmp.cp_val[2].data(),
+        tmp.cp_val[3].data(),
+        tmp.cp_val[4].data(),
+        tmp.cp_val[5].data()
+    };
+
+    double *D[6] =
+    {
+        tmp.cp_der[0].data(),
+        tmp.cp_der[1].data(),
+        tmp.cp_der[2].data(),
+        tmp.cp_der[3].data(),
+        tmp.cp_der[4].data(),
+        tmp.cp_der[5].data()
+    };
+
+    /*
+     * Reuse chimes4BTmp polynomial buffers for the six canonical slots.
+     */
+    std::vector<double> *Tn_ptr[6] =
+    {
+        &tmp.Tn_ij,
+        &tmp.Tn_ik,
+        &tmp.Tn_il,
+        &tmp.Tn_jk,
+        &tmp.Tn_jl,
+        &tmp.Tn_kl
+    };
+
+    std::vector<double> *Tnd_ptr[6] =
+    {
+        &tmp.Tnd_ij,
+        &tmp.Tnd_ik,
+        &tmp.Tnd_il,
+        &tmp.Tnd_jk,
+        &tmp.Tnd_jl,
+        &tmp.Tnd_kl
+    };
+
+    /*
+     * For each canonical CP slot:
+     *   1. find corresponding runtime distance
+     *   2. build Chebyshev basis and derivative
+     *   3. project through CP factor matrix
+     */
+    for (int c = 0; c < 6; c++)
+    {
+        const int rslot = canon_to_runtime[c];
+        const int pslot = mapped_pair_idx[rslot];
+
+        const int pair_type = pair_type_runtime[rslot];
+
+        const double r = dx[rslot];
+
+        const double rmin = chimes_4b_cutoff[quadidx][0][pslot];
+        const double rmax = chimes_4b_cutoff[quadidx][1][pslot];
+
+        const int order = tab_4b_cp_direct_orders[quadidx][c];
+
+        std::vector<double> &Tn  = *Tn_ptr[c];
+        std::vector<double> &Tnd = *Tnd_ptr[c];
+
+        if ((int)Tn.size() < order + 1)
+            Tn.resize(order + 1);
+
+        if ((int)Tnd.size() < order + 1)
+            Tnd.resize(order + 1);
+
+        set_cheby_polys(Tn, Tnd, r, morse_var[pair_type], rmin, rmax, order);
+
+        double fcut;
+        double fcutderiv;
+
+        get_fcut(r, rmax, fcut, fcutderiv);
+
+        for (int q = 0; q < R; q++)
+        {
+            X[c][q] = 0.0;
+            D[c][q] = 0.0;
+        }
+
+        const std::vector<chimes_tab_real> &A =
+            tab_4b_cp_direct_factor[quadidx][c];
+
+        for (int p = 0; p <= order; p++)
+        {
+            const double G =
+                fcut * Tn[p];
+
+            const double dG =
+                fcutderiv * Tn[p] +
+                fcut * Tnd[p];
+
+            const size_t off = (size_t)p * (size_t)R;
+
+            for (int q = 0; q < R; q++)
+            {
+                const double a = (double)A[off + (size_t)q];
+
+                X[c][q] += a * G;
+                D[c][q] += a * dG;
+            }
+        }
+    }
+
+    /*
+     * CP energy and canonical pair-distance derivatives.
+     */
+    double e4 = 0.0;
+
+    double dE_canon[6];
+
+    cp4_contract(X, D, R, e4, dE_canon);
+
+    energy += e4;
+
+    /*
+     * Map canonical derivatives back to runtime pair slots.
+     */
+    double dE_runtime[6] =
+    {
+        0.0, 0.0, 0.0, 0.0, 0.0, 0.0
+    };
+
+    for (int c = 0; c < 6; c++)
+    {
+        const int rslot = canon_to_runtime[c];
+        dE_runtime[rslot] = dE_canon[c];
+    }
+
+    double force_scalar[6];
+
+    for (int rslot = 0; rslot < 6; rslot++)
+        force_scalar[rslot] = dE_runtime[rslot] / dx[rslot];
+
+    chimes_accumulate_4b_force_stress_from_scalars(dr, force_scalar, force, stress);
+
+    for (int rslot = 0; rslot < 6; rslot++)
+        force_scalar_in[rslot] = force_scalar[rslot];
+}
+#endif
+
+#ifdef TABULATION
+void chimesFF::read_4B_cp_meta(string meta_file, int quadidx)
+{
+    ifstream in(meta_file);
+
+    if (!in.is_open())
+    {
+        cout << "ERROR: Could not open 4B CP metadata file: "
+             << meta_file << endl;
+        exit(0);
+    }
+
+    if ((int)tab_4b_cp_rank.size() <= quadidx)
+    {
+        tab_4b_cp_rank.resize(quadidx+1, 0);
+        tab_4b_cp_canon_to_param.resize(quadidx+1);
+        tab_4b_cp_canonical_pair_types.resize(quadidx+1);
+        tab_4b_cp_slot.resize(quadidx+1);
+    }
+
+    if ((int)tab_4b_cp_slot[quadidx].size() != 6)
+        tab_4b_cp_slot[quadidx].resize(6);
+
+    string line;
+    vector<string> items;
+
+    int rank_read = -1;
+    vector<int> canon_to_param;
+    vector<string> canonical_pair_types;
+
+    while (getline(in, line))
+    {
+        int n = split_line(line, items);
+        if (n == 0)
+            continue;
+
+        if (items[0] == "rank")
+        {
+            rank_read = stoi(items[1]);
+        }
+        else if (items[0] == "canon_to_param")
+        {
+            canon_to_param.clear();
+            for (int i=1; i<n; i++)
+                canon_to_param.push_back(stoi(items[i]));
+        }
+        else if (items[0] == "pair_types_canonical" || items[0] == "canonical_pair_types")
+        {
+            canonical_pair_types.clear();
+            for (int i=1; i<n; i++)
+                canonical_pair_types.push_back(items[i]);
+        }
+    }
+
+    in.close();
+
+    if (rank_read <= 0)
+    {
+        cout << "ERROR: Invalid or missing CP rank in "
+             << meta_file << endl;
+        exit(0);
+    }
+
+    if ((int)canon_to_param.size() != 6)
+    {
+        cout << "ERROR: Missing or invalid canon_to_param in "
+             << meta_file << endl;
+        exit(0);
+    }
+
+    tab_4b_cp_rank[quadidx] = rank_read;
+    tab_4b_cp_canon_to_param[quadidx] = canon_to_param;
+    tab_4b_cp_canonical_pair_types[quadidx] = canonical_pair_types;
+
+    if (rank == 0)
+    {
+        cout << "chimesFF: Read 4B CP metadata for quad type "
+             << quadidx << endl;
+        cout << "chimesFF: \trank = " << rank_read << endl;
+        cout << "chimesFF: \tcanon_to_param:";
+        for (int i=0; i<6; i++)
+            cout << " " << canon_to_param[i];
+        cout << endl;
+    }
+}
+#endif
+#ifdef TABULATION
+void chimesFF::read_4B_cp_tab(string data_file, int quadidx, int slot)
+{
+    ifstream in(data_file);
+
+    if (!in.is_open())
+    {
+        cout << "ERROR: Could not open 4B CP slot table file: "
+             << data_file << endl;
+        exit(0);
+    }
+
+    if (slot < 0 || slot >= 6)
+    {
+        cout << "ERROR: CP slot index out of range: " << slot << endl;
+        exit(0);
+    }
+
+    if ((int)tab_4b_cp_rank.size() <= quadidx || tab_4b_cp_rank[quadidx] <= 0)
+    {
+        cout << "ERROR: Must read CP metadata before CP data file for quad type "
+             << quadidx << endl;
+        exit(0);
+    }
+
+    if ((int)tab_4b_cp_slot.size() <= quadidx)
+        tab_4b_cp_slot.resize(quadidx+1);
+
+    if ((int)tab_4b_cp_slot[quadidx].size() != 6)
+        tab_4b_cp_slot[quadidx].resize(6);
+
+    const int Q = tab_4b_cp_rank[quadidx];
+
+    string line;
+    vector<string> items;
+
+    line = get_next_line(in);
+    int nrows = stoi(line);
+
+    if (nrows < 2)
+    {
+        cout << "ERROR: CP slot table must contain at least two rows: "
+             << data_file << endl;
+        exit(0);
+    }
+
+    CP1DTable &tab = tab_4b_cp_slot[quadidx][slot];
+
+    tab.rank = Q;
+    tab.ngrid = nrows;
+
+    tab.vd.resize((size_t)nrows * (size_t)(2*Q));
+
+    for (int row=0; row<nrows; row++)
+    {
+        line = get_next_line(in);
+        int n = split_line(line, items);
+
+        int expected = 1 + 2*Q;
+
+        if (n != expected)
+        {
+            cout << "ERROR: Expected " << expected
+                 << " entries in CP slot table row, got " << n << endl;
+            cout << "File: " << data_file << endl;
+            cout << "Line: " << line << endl;
+            exit(0);
+        }
+
+        double x = stod(items[0]);
+
+        if (row == 0)
+            tab.r0 = x;
+
+        if (row == 1)
+            tab.dr = x - tab.r0;
+
+        size_t off = (size_t)row * (size_t)(2*Q);
+
+        // Row layout in the file: r  val[0..Q-1]  der[0..Q-1]
+        for (int q=0; q<2*Q; q++)
+            tab.vd[off+q] = static_cast<chimes_tab_real>(stod(items[1 + q]));
+    }
+
+    in.close();
+
+    if (tab.dr <= 0.0)
+    {
+        cout << "ERROR: Invalid CP grid spacing in "
+             << data_file << endl;
+        exit(0);
+    }
+
+    tab.invdr = 1.0 / tab.dr;
+
+    if (rank == 0)
+    {
+        cout << "chimesFF: Read 4B CP slot table for quad type "
+             << quadidx << ", slot " << slot << endl;
+        cout << "chimesFF: \tfile  = " << data_file << endl;
+        cout << "chimesFF: \tngrid = " << nrows << endl;
+        cout << "chimesFF: \trank  = " << Q << endl;
+    }
+}
+#endif
+#ifdef TABULATION
+void chimesFF::interpolateCP1DLinear(const CP1DTable &tab, double rquery, double *val, double *der, double rc)
+{
+    cp1d_eval_range(tab, rquery, rc, 0, tab.rank, val, der);
+}
+
+void chimesFF::cp1d_eval_range(const CP1DTable &tab, double rquery, double rc, int q0, int q1, double *val, double *der)
+{
+    // Cubic Hermite interpolation from tabulated values and r-derivatives
+    // (C1 continuous; the returned derivative is the exact derivative of the
+    // returned value, so forces stay consistent with energies).
+    //
+    // Below the first grid point (= the slot's inner cutoff when the table is
+    // generated with util/4B_files/CPD_New/cp_fit.py) the function is continued
+    // exactly like chimesFF::set_polys_out_of_range does for the polynomials:
+    //   X(r)  = X(r0) + s (exp((r-r0)/s) - 1) X'(r0),   X'(r) = exp((r-r0)/s) X'(r0)
+    // with s = inner_smooth_distance.  This is exact whenever fcut == 1 near
+    // the inner cutoff (all Tersoff-cutoff models).
+
+    const int Q = tab.rank;
+    const int ngrid = tab.ngrid;
+
+    const double s = (rquery - tab.r0) * tab.invdr;
+
+    int i = (int)s;
+    bool below = false;
+
+    if (s < 0.0)
+    {
+        i = 0;
+        below = true;
+    }
+    if (i > ngrid - 2)
+        i = ngrid - 2;
+
+    const chimes_tab_real * __restrict R0 = tab.vd.data() + (size_t)i * (size_t)(2*Q);
+    const chimes_tab_real * __restrict R1 = R0 + 2*Q;
+
+    if (below)
+    {
+        const double sm   = inner_smooth_distance;
+        const double damp = exp((rquery - tab.r0) / sm);
+        const double a    = sm * (damp - 1.0);
+
+        // The table holds g(r) = fcut(r) p(r).  chimesFF continues the
+        // polynomial part p below the inner cutoff and multiplies by fcut at
+        // the actual r, so undo fcut at r0 first when it is not 1 there
+        // (cubic cutoff; for Tersoff fcut(r0) = 1 and this reduces to the
+        // plain continuation).
+        double f0 = 1.0, fd0 = 0.0, f = 1.0, fd = 0.0;
+        if (rc > tab.r0)
+        {
+            get_fcut(tab.r0, rc, f0, fd0);
+            get_fcut(rquery, rc, f, fd);
+        }
+        if (f0 != 1.0 || fd0 != 0.0)
+        {
+            const double inv_f0 = 1.0 / f0;
+            for (int q = q0; q < q1; q++)
+            {
+                const double p0  = (double)R0[q] * inv_f0;
+                const double pd0 = ((double)R0[Q + q] - fd0 * p0) * inv_f0;
+                const double p   = p0 + a * pd0;
+                val[q - q0] = f * p;
+                der[q - q0] = fd * p + f * damp * pd0;
+            }
+            return;
+        }
+        for (int q = q0; q < q1; q++)
+        {
+            val[q - q0] = (double)R0[q] + a * (double)R0[Q + q];
+            der[q - q0] = damp * (double)R0[Q + q];
+        }
+        return;
+    }
+
+    double t = s - i;
+    if (t > 1.0)
+        t = 1.0;
+
+    const double h    = tab.dr;
+    const double invh = tab.invdr;
+
+    const double t2 = t * t;
+    const double t3 = t2 * t;
+
+    const double h00 =  2.0*t3 - 3.0*t2 + 1.0;
+    const double h10 = (t3 - 2.0*t2 + t) * h;
+    const double h01 = -2.0*t3 + 3.0*t2;
+    const double h11 = (t3 - t2) * h;
+
+    const double g00 = ( 6.0*t2 - 6.0*t) * invh;
+    const double g10 =   3.0*t2 - 4.0*t + 1.0;
+    const double g01 = -g00;
+    const double g11 =   3.0*t2 - 2.0*t;
+
+    for (int q = q0; q < q1; q++)
+    {
+        const double y0 = (double)R0[q];
+        const double m0 = (double)R0[Q + q];
+        const double y1 = (double)R1[q];
+        const double m1 = (double)R1[Q + q];
+
+        val[q - q0] = h00*y0 + h10*m0 + h01*y1 + h11*m1;
+        der[q - q0] = g00*y0 + g10*m0 + g01*y1 + g11*m1;
+    }
+}
+#endif
+#ifdef TABULATION
+void chimesFF::compute_4B_cp_tab(const vector<double> & dx, const vector<double> & dr, const vector<int> & typ_idxs, vector<double> & force, vector<double> & stress, double & energy, chimes4BTmp & tmp)
+{
+    vector<double> dummy_force_scalar(6);
+
+    compute_4B_cp_tab(dx, dr, typ_idxs, force, stress, energy, tmp, dummy_force_scalar);
+}
+#endif
+#ifdef TABULATION
+void chimesFF::compute_4B_cp_tab(const vector<double> & dx, const vector<double> & dr, const vector<int> & typ_idxs, vector<double> & force, vector<double> & stress, double & energy, chimes4BTmp & tmp, vector<double> & force_scalar_in)
+{
+    const int npairs = 6;
+
+    const int idx = typ_idxs[0]*natmtyps*natmtyps*natmtyps
+                  + typ_idxs[1]*natmtyps*natmtyps
+                  + typ_idxs[2]*natmtyps
+                  + typ_idxs[3];
+
+    const int quadidx = atom_int_quad_map[idx];
+
+    if (quadidx < 0)
+        return;
+
+    if ((int)tab_4b_cp_rank.size() <= quadidx || tab_4b_cp_rank[quadidx] <= 0)
+    {
+#ifdef FINGERPRINT
+        vector<vector<double>> dummy_clusters_4b;
+        compute_4B(dx, dr, typ_idxs, force, stress, energy, tmp, force_scalar_in, dummy_clusters_4b, false);
+#else
+        compute_4B(dx, dr, typ_idxs, force, stress, energy, tmp, force_scalar_in);
+#endif
+        return;
+    }
+
+    vector<int> &mapped_pair_idx = pair_int_quad_map[idx];
+
+    // Full 4B cutoff check.
+    for (int p=0; p<npairs; p++)
+    {
+        if (dx[p] >= chimes_4b_cutoff[quadidx][1][mapped_pair_idx[p]])
+            return;
+    }
+
+    // Canonical-to-runtime map (cached per atom-type tuple).
+    const int *canon_to_runtime = cp_canon_to_runtime(idx, tab_4b_cp_canon_to_param, tab_4b_cp_c2r_cache);
+
+    const int Q = tab_4b_cp_rank[quadidx];
+
+    tmp.resize_cp_rank(Q);
+
+    double *X[6] =
+    {
+        tmp.cp_val[0].data(),
+        tmp.cp_val[1].data(),
+        tmp.cp_val[2].data(),
+        tmp.cp_val[3].data(),
+        tmp.cp_val[4].data(),
+        tmp.cp_val[5].data()
+    };
+
+    double *D[6] =
+    {
+        tmp.cp_der[0].data(),
+        tmp.cp_der[1].data(),
+        tmp.cp_der[2].data(),
+        tmp.cp_der[3].data(),
+        tmp.cp_der[4].data(),
+        tmp.cp_der[5].data()
+    };
+
+    // Interpolate all six canonical slot tables.
+    for (int c=0; c<6; c++)
+    {
+        int rslot = canon_to_runtime[c];
+
+        interpolateCP1DLinear(tab_4b_cp_slot[quadidx][c], dx[rslot], X[c], D[c], chimes_4b_cutoff[quadidx][1][tab_4b_cp_canon_to_param[quadidx][c]]);
+    }
+
+    double e4 = 0.0;
+
+    double dE_canon[6];
+
+    cp4_contract(X, D, Q, e4, dE_canon);
+
+    energy += e4;
+
+    double dE_pair[6] =
+    {
+        0.0, 0.0, 0.0, 0.0, 0.0, 0.0
+    };
+
+    for (int c=0; c<6; c++)
+        dE_pair[canon_to_runtime[c]] = dE_canon[c];
+
+    double force_scalar[6];
+
+    for (int p=0; p<6; p++)
+        force_scalar[p] = dE_pair[p] / dx[p];
+
+    chimes_accumulate_4b_force_stress_from_scalars(dr, force_scalar, force, stress);
+
+    for (int p=0; p<6; p++)
+        force_scalar_in[p] = force_scalar[p];
+}
+#endif
+
+
+bool chimesFF::prepare_4B_triplet_reuse(const std::vector<double> & dx_trip_013, const std::vector<int> & typ_idxs, chimes4BTmp & tmp, chimes4BTripletReuseTmp & reuse)
+{
+    reuse.clear();
+
+    // dx_trip_013:
+    //   [0] = rij
+    //   [1] = rik
+    //   [2] = rjk
+    //
+    // typ_idxs:
+    //   [0] = type i
+    //   [1] = type j
+    //   [2] = type k
+    //   [3] = type l context
+
+    const int idx =
+        typ_idxs[0]*natmtyps*natmtyps*natmtyps +
+        typ_idxs[1]*natmtyps*natmtyps +
+        typ_idxs[2]*natmtyps +
+        typ_idxs[3];
+
+    const int quadidx = atom_int_quad_map[idx];
+
+    if (quadidx < 0)
+        return false;
+
+    std::vector<int> & mapped_pair_idx = pair_int_quad_map[idx];
+
+    // Check triplet-side 4B cutoffs only.
+    //
+    // Runtime pair slots:
+    //   0 = ij
+    //   1 = ik
+    //   3 = jk
+    if (dx_trip_013[0] >= chimes_4b_cutoff[quadidx][1][mapped_pair_idx[0]])
+        return false;
+
+    if (dx_trip_013[1] >= chimes_4b_cutoff[quadidx][1][mapped_pair_idx[1]])
+        return false;
+
+    if (dx_trip_013[2] >= chimes_4b_cutoff[quadidx][1][mapped_pair_idx[3]])
+        return false;
+
+#ifdef TABULATION
+    // Preserve runtime evaluator precedence:
+    //   cp_direct > cp > svd4x2 > svd3x3 > direct
+    //
+    // If a CP representation exists for this quad type, either prepare CP
+    // reuse or decline reuse. Do not fall through to another tabulation mode.
+    if (tabulate_4B_cp_direct && (int)tab_4b_cp_direct_rank.size() > quadidx && tab_4b_cp_direct_rank[quadidx] > 0)
+    {
+        return prepare_4B_cp_direct_triplet_reuse(dx_trip_013, typ_idxs, tmp, reuse);
+    }
+
+    if (tabulate_4B_cp && (int)tab_4b_cp_rank.size() > quadidx && tab_4b_cp_rank[quadidx] > 0)
+    {
+        return prepare_4B_cp_tab_triplet_reuse(dx_trip_013, typ_idxs, tmp, reuse);
+    }
+#endif
+
+#ifdef TABULATION
+    // Fast path for 1,2,4 SVD3x3 triplet-star tables.
+    if (tabulate_4B_svd3x3 && (int)tab_4b_svd3x3_rank.size() > quadidx && tab_4b_svd3x3_rank[quadidx] > 0)
+    {
+        int param_to_runtime[6];
+
+        for (int r = 0; r < 6; r++)
+            param_to_runtime[mapped_pair_idx[r]] = r;
+
+        int canon_to_runtime[6];
+
+        for (int c = 0; c < 6; c++)
+        {
+            int pslot;
+
+            if ((int)tab_4b_svd3x3_canon_to_param[quadidx].size() == 6)
+                pslot = tab_4b_svd3x3_canon_to_param[quadidx][c];
+            else
+                pslot = c;
+
+            canon_to_runtime[c] = param_to_runtime[pslot];
+        }
+
+        int left_dims[3]  = {0, 1, 3};
+        int right_dims[3] = {2, 4, 5};
+
+        if ((int)tab_4b_svd3x3_left_dims.size() > quadidx && (int)tab_4b_svd3x3_left_dims[quadidx].size() == 3)
+        {
+            left_dims[0] = tab_4b_svd3x3_left_dims[quadidx][0];
+            left_dims[1] = tab_4b_svd3x3_left_dims[quadidx][1];
+            left_dims[2] = tab_4b_svd3x3_left_dims[quadidx][2];
+        }
+
+        if ((int)tab_4b_svd3x3_right_dims.size() > quadidx && (int)tab_4b_svd3x3_right_dims[quadidx].size() == 3)
+        {
+            right_dims[0] = tab_4b_svd3x3_right_dims[quadidx][0];
+            right_dims[1] = tab_4b_svd3x3_right_dims[quadidx][1];
+            right_dims[2] = tab_4b_svd3x3_right_dims[quadidx][2];
+        }
+
+        const int lr0 = canon_to_runtime[left_dims[0]];
+        const int lr1 = canon_to_runtime[left_dims[1]];
+        const int lr2 = canon_to_runtime[left_dims[2]];
+
+        const int rr0 = canon_to_runtime[right_dims[0]];
+        const int rr1 = canon_to_runtime[right_dims[1]];
+        const int rr2 = canon_to_runtime[right_dims[2]];
+
+        // This triplet-reuse implementation requires the SVD left side
+        // to be exactly the triplet pairs ij,ik,jk.
+        //
+        // It may be in any local order, but the runtime slots must be
+        // drawn from {0,1,3}.
+        bool left_ok =
+            ((lr0 == 0 || lr0 == 1 || lr0 == 3) &&
+             (lr1 == 0 || lr1 == 1 || lr1 == 3) &&
+             (lr2 == 0 || lr2 == 1 || lr2 == 3));
+
+        bool right_ok =
+            ((rr0 == 2 || rr0 == 4 || rr0 == 5) &&
+             (rr1 == 2 || rr1 == 4 || rr1 == 5) &&
+             (rr2 == 2 || rr2 == 4 || rr2 == 5));
+
+        if (!left_ok || !right_ok)
+            return false;
+
+        double rleft[3];
+
+        for (int q = 0; q < 3; q++)
+        {
+            int runtime_slot = canon_to_runtime[left_dims[q]];
+
+            if (runtime_slot == 0)
+                rleft[q] = dx_trip_013[0];
+            else if (runtime_slot == 1)
+                rleft[q] = dx_trip_013[1];
+            else if (runtime_slot == 3)
+                rleft[q] = dx_trip_013[2];
+            else
+                return false;
+        }
+
+        const int R = tab_4b_svd3x3_rank[quadidx];
+
+        reuse.valid = true;
+        reuse.use_svd3x3 = true;
+        reuse.quadidx = quadidx;
+        reuse.type_l_context = typ_idxs[3];
+        reuse.rank = R;
+
+        reuse.left_runtime[0] = lr0;
+        reuse.left_runtime[1] = lr1;
+        reuse.left_runtime[2] = lr2;
+
+        reuse.right_runtime[0] = rr0;
+        reuse.right_runtime[1] = rr1;
+        reuse.right_runtime[2] = rr2;
+
+        reuse.X.resize(R);
+        reuse.X0.resize(R);
+        reuse.X1.resize(R);
+        reuse.X2.resize(R);
+
+        interpolateSVD3x3SideLinear(tab_4b_svd3x3_left[quadidx], rleft, reuse.X.data(), reuse.X0.data(), reuse.X1.data(), reuse.X2.data());
+
+        return true;
+    }
+#endif
+
+#ifdef TABULATION
+    if (tabulate_4B_svd4x2 || tabulate_4B_cp || tabulate_4B_cp_direct)
+        return false;
+#endif
+
+    // Direct non-tabulated sparse partial contraction.
+    reuse.valid = true;
+    reuse.use_svd3x3 = false;
+    reuse.quadidx = quadidx;
+    reuse.type_l_context = typ_idxs[3];
+
+    std::vector<double> &Tn_ij  = tmp.Tn_ij;
+    std::vector<double> &Tn_ik  = tmp.Tn_ik;
+    std::vector<double> &Tn_jk  = tmp.Tn_jk;
+
+    std::vector<double> &Tnd_ij = tmp.Tnd_ij;
+    std::vector<double> &Tnd_ik = tmp.Tnd_ik;
+    std::vector<double> &Tnd_jk = tmp.Tnd_jk;
+
+    const int order = poly_orders[2];
+
+    const int pair_type_ij = atom_int_pair_map[typ_idxs[0]*natmtyps + typ_idxs[1]];
+    const int pair_type_ik = atom_int_pair_map[typ_idxs[0]*natmtyps + typ_idxs[2]];
+    const int pair_type_jk = atom_int_pair_map[typ_idxs[1]*natmtyps + typ_idxs[2]];
+
+    const double cutoff_ij_outer = chimes_4b_cutoff[quadidx][1][mapped_pair_idx[0]];
+    const double cutoff_ik_outer = chimes_4b_cutoff[quadidx][1][mapped_pair_idx[1]];
+    const double cutoff_jk_outer = chimes_4b_cutoff[quadidx][1][mapped_pair_idx[3]];
+
+    const double cutoff_ij_inner = chimes_4b_cutoff[quadidx][0][mapped_pair_idx[0]];
+    const double cutoff_ik_inner = chimes_4b_cutoff[quadidx][0][mapped_pair_idx[1]];
+    const double cutoff_jk_inner = chimes_4b_cutoff[quadidx][0][mapped_pair_idx[3]];
+
+    set_cheby_polys(Tn_ij, Tnd_ij, dx_trip_013[0], morse_var[pair_type_ij], cutoff_ij_inner, cutoff_ij_outer, order);
+
+    set_cheby_polys(Tn_ik, Tnd_ik, dx_trip_013[1], morse_var[pair_type_ik], cutoff_ik_inner, cutoff_ik_outer, order);
+
+    set_cheby_polys(Tn_jk, Tnd_jk, dx_trip_013[2], morse_var[pair_type_jk], cutoff_jk_inner, cutoff_jk_outer, order);
+
+    double fcut_ij, fcutderiv_ij;
+    double fcut_ik, fcutderiv_ik;
+    double fcut_jk, fcutderiv_jk;
+
+    get_fcut(dx_trip_013[0], cutoff_ij_outer, fcut_ij, fcutderiv_ij);
+    get_fcut(dx_trip_013[1], cutoff_ik_outer, fcut_ik, fcutderiv_ik);
+    get_fcut(dx_trip_013[2], cutoff_jk_outer, fcut_jk, fcutderiv_jk);
+
+    const int nterms = ncoeffs_4b[quadidx];
+
+    reuse.p_il.reserve(nterms);
+    reuse.p_jl.reserve(nterms);
+    reuse.p_kl.reserve(nterms);
+
+    reuse.A.reserve(nterms);
+    reuse.A_ij.reserve(nterms);
+    reuse.A_ik.reserve(nterms);
+    reuse.A_jk.reserve(nterms);
+
+    for (int coeffs = 0; coeffs < nterms; coeffs++)
+    {
+        int powers[6];
+
+        for (int p = 0; p < 6; p++)
+            powers[p] = chimes_4b_powers[quadidx][coeffs][mapped_pair_idx[p]];
+
+        const int p_ij = powers[0];
+        const int p_ik = powers[1];
+        const int p_il = powers[2];
+        const int p_jk = powers[3];
+        const int p_jl = powers[4];
+        const int p_kl = powers[5];
+
+        const double coeff = chimes_4b_params[quadidx][coeffs];
+
+        const double G_ij =
+            fcut_ij * Tn_ij[p_ij];
+
+        const double G_ik =
+            fcut_ik * Tn_ik[p_ik];
+
+        const double G_jk =
+            fcut_jk * Tn_jk[p_jk];
+
+        const double dG_ij =
+            fcutderiv_ij * Tn_ij[p_ij] +
+            fcut_ij * Tnd_ij[p_ij];
+
+        const double dG_ik =
+            fcutderiv_ik * Tn_ik[p_ik] +
+            fcut_ik * Tnd_ik[p_ik];
+
+        const double dG_jk =
+            fcutderiv_jk * Tn_jk[p_jk] +
+            fcut_jk * Tnd_jk[p_jk];
+
+        reuse.p_il.push_back(p_il);
+        reuse.p_jl.push_back(p_jl);
+        reuse.p_kl.push_back(p_kl);
+
+        reuse.A.push_back(coeff * G_ij * G_ik * G_jk);
+
+        reuse.A_ij.push_back(coeff * dG_ij * G_ik * G_jk);
+
+        reuse.A_ik.push_back(coeff * G_ij * dG_ik * G_jk);
+
+        reuse.A_jk.push_back(coeff * G_ij * G_ik * dG_jk);
+    }
+
+    return true;
+}
+
+void chimesFF::compute_4B_from_triplet_reuse(const std::vector<double> & dx, const std::vector<double> & dr, const std::vector<int> & typ_idxs, const chimes4BTripletReuseTmp & reuse, std::vector<double> & force, std::vector<double> & stress, double & energy, chimes4BTmp & tmp)
+{
+    if (!reuse.valid)
+        return;
+
+    const int quadidx = reuse.quadidx;
+
+    if (quadidx < 0)
+        return;
+
+    const int idx =
+        typ_idxs[0]*natmtyps*natmtyps*natmtyps +
+        typ_idxs[1]*natmtyps*natmtyps +
+        typ_idxs[2]*natmtyps +
+        typ_idxs[3];
+
+    std::vector<int> & mapped_pair_idx = pair_int_quad_map[idx];
+
+    // Full 4B cutoff check.
+    for (int p = 0; p < 6; p++)
+    {
+        if (dx[p] >= chimes_4b_cutoff[quadidx][1][mapped_pair_idx[p]])
+            return;
+    }
+
+    double dE_pair[6] = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+
+#ifdef TABULATION
+    if (reuse.use_cp_direct)
+    {
+        compute_4B_cp_direct_from_triplet_reuse(dx, dr, typ_idxs, reuse, force, stress, energy, tmp);
+
+        return;
+    }
+
+    if (reuse.use_cp_tab)
+    {
+        compute_4B_cp_tab_from_triplet_reuse(dx, dr, typ_idxs, reuse, force, stress, energy, tmp);
+
+        return;
+    }
+#endif
+
+#ifdef TABULATION
+    if (reuse.use_svd3x3)
+    {
+        const int R = reuse.rank;
+
+        double rright[3];
+
+        for (int q = 0; q < 3; q++)
+            rright[q] = dx[reuse.right_runtime[q]];
+
+        tmp.resize_svd_rank(R);
+
+        double *Y  = tmp.svd_Y.data();
+        double *Y0 = tmp.svd_Y0.data();
+        double *Y1 = tmp.svd_Y1.data();
+        double *Y2 = tmp.svd_Y2.data();
+
+        interpolateSVD3x3SideLinear(tab_4b_svd3x3_right[quadidx], rright, Y, Y0, Y1, Y2);
+
+        double e4 = 0.0;
+
+        double dL0 = 0.0;
+        double dL1 = 0.0;
+        double dL2 = 0.0;
+
+        double dR0 = 0.0;
+        double dR1 = 0.0;
+        double dR2 = 0.0;
+
+        for (int p = 0; p < R; p++)
+        {
+            const double X  = reuse.X[p];
+            const double X0 = reuse.X0[p];
+            const double X1 = reuse.X1[p];
+            const double X2 = reuse.X2[p];
+
+            const double y  = Y[p];
+            const double y0 = Y0[p];
+            const double y1 = Y1[p];
+            const double y2 = Y2[p];
+
+            e4  += X * y;
+
+            dL0 += X0 * y;
+            dL1 += X1 * y;
+            dL2 += X2 * y;
+
+            dR0 += X * y0;
+            dR1 += X * y1;
+            dR2 += X * y2;
+        }
+
+        energy += e4;
+
+        dE_pair[reuse.left_runtime[0]] = dL0;
+        dE_pair[reuse.left_runtime[1]] = dL1;
+        dE_pair[reuse.left_runtime[2]] = dL2;
+
+        dE_pair[reuse.right_runtime[0]] = dR0;
+        dE_pair[reuse.right_runtime[1]] = dR1;
+        dE_pair[reuse.right_runtime[2]] = dR2;
+
+        double fs[6];
+
+        for (int p = 0; p < 6; p++)
+            fs[p] = dE_pair[p] / dx[p];
+
+        chimes_accumulate_4b_force_stress_from_scalars(dr, fs, force, stress);
+
+        return;
+    }
+#endif
+
+    // Direct non-tabulated polynomial finish.
+    std::vector<double> &Tn_il  = tmp.Tn_il;
+    std::vector<double> &Tn_jl  = tmp.Tn_jl;
+    std::vector<double> &Tn_kl  = tmp.Tn_kl;
+
+    std::vector<double> &Tnd_il = tmp.Tnd_il;
+    std::vector<double> &Tnd_jl = tmp.Tnd_jl;
+    std::vector<double> &Tnd_kl = tmp.Tnd_kl;
+
+    const int order = poly_orders[2];
+
+    const int pair_type_il = atom_int_pair_map[typ_idxs[0]*natmtyps + typ_idxs[3]];
+    const int pair_type_jl = atom_int_pair_map[typ_idxs[1]*natmtyps + typ_idxs[3]];
+    const int pair_type_kl = atom_int_pair_map[typ_idxs[2]*natmtyps + typ_idxs[3]];
+
+    const double cutoff_il_outer = chimes_4b_cutoff[quadidx][1][mapped_pair_idx[2]];
+    const double cutoff_jl_outer = chimes_4b_cutoff[quadidx][1][mapped_pair_idx[4]];
+    const double cutoff_kl_outer = chimes_4b_cutoff[quadidx][1][mapped_pair_idx[5]];
+
+    const double cutoff_il_inner = chimes_4b_cutoff[quadidx][0][mapped_pair_idx[2]];
+    const double cutoff_jl_inner = chimes_4b_cutoff[quadidx][0][mapped_pair_idx[4]];
+    const double cutoff_kl_inner = chimes_4b_cutoff[quadidx][0][mapped_pair_idx[5]];
+
+    set_cheby_polys(Tn_il, Tnd_il, dx[2], morse_var[pair_type_il], cutoff_il_inner, cutoff_il_outer, order);
+
+    set_cheby_polys(Tn_jl, Tnd_jl, dx[4], morse_var[pair_type_jl], cutoff_jl_inner, cutoff_jl_outer, order);
+
+    set_cheby_polys(Tn_kl, Tnd_kl, dx[5], morse_var[pair_type_kl], cutoff_kl_inner, cutoff_kl_outer, order);
+
+    double fcut_il, fcutderiv_il;
+    double fcut_jl, fcutderiv_jl;
+    double fcut_kl, fcutderiv_kl;
+
+    get_fcut(dx[2], cutoff_il_outer, fcut_il, fcutderiv_il);
+    get_fcut(dx[4], cutoff_jl_outer, fcut_jl, fcutderiv_jl);
+    get_fcut(dx[5], cutoff_kl_outer, fcut_kl, fcutderiv_kl);
+
+    double dE_ij = 0.0;
+    double dE_ik = 0.0;
+    double dE_il = 0.0;
+    double dE_jk = 0.0;
+    double dE_jl = 0.0;
+    double dE_kl = 0.0;
+
+    const int nterms = (int)reuse.A.size();
+
+    for (int q = 0; q < nterms; q++)
+    {
+        const int p_il = reuse.p_il[q];
+        const int p_jl = reuse.p_jl[q];
+        const int p_kl = reuse.p_kl[q];
+
+        const double G_il =
+            fcut_il * Tn_il[p_il];
+
+        const double G_jl =
+            fcut_jl * Tn_jl[p_jl];
+
+        const double G_kl =
+            fcut_kl * Tn_kl[p_kl];
+
+        const double dG_il =
+            fcutderiv_il * Tn_il[p_il] +
+            fcut_il * Tnd_il[p_il];
+
+        const double dG_jl =
+            fcutderiv_jl * Tn_jl[p_jl] +
+            fcut_jl * Tnd_jl[p_jl];
+
+        const double dG_kl =
+            fcutderiv_kl * Tn_kl[p_kl] +
+            fcut_kl * Tnd_kl[p_kl];
+
+        const double right = G_il * G_jl * G_kl;
+
+        energy += reuse.A[q] * right;
+
+        dE_ij += reuse.A_ij[q] * right;
+        dE_ik += reuse.A_ik[q] * right;
+        dE_jk += reuse.A_jk[q] * right;
+
+        dE_il += reuse.A[q] * dG_il * G_jl * G_kl;
+        dE_jl += reuse.A[q] * G_il * dG_jl * G_kl;
+        dE_kl += reuse.A[q] * G_il * G_jl * dG_kl;
+    }
+
+    dE_pair[0] = dE_ij;
+    dE_pair[1] = dE_ik;
+    dE_pair[2] = dE_il;
+    dE_pair[3] = dE_jk;
+    dE_pair[4] = dE_jl;
+    dE_pair[5] = dE_kl;
+
+    double fs[6];
+
+    for (int p = 0; p < 6; p++)
+        fs[p] = dE_pair[p] / dx[p];
+
+    chimes_accumulate_4b_force_stress_from_scalars(dr, fs, force, stress);
+}

@@ -1,0 +1,30 @@
+quad_type 0
+method svd_factorized_4x2
+canonical_order pairtype_then_origslot
+pair_types_original CC CC CC CC CC CC
+pair_types_canonical CC CC CC CC CC CC
+canon_to_param 0 1 2 3 4 5
+left_dims 0 1 2 3
+right_dims 4 5
+max_orders 2 2 2 2 2 2
+left_shape 3 3 3 3
+right_shape 3 3
+svd_tol 9.9999999999999998e-13
+rank 9
+relative_frobenius_loss 1.0536712127723509e-08
+grid_start 8.7500000000000000e-01
+grid_stop 3.1250000000000000e+00
+grid_step 3.7500000000000000e-01
+ngrid 7
+left_table_layout r0 r1 r2 r3 values[rank] d0[rank] d1[rank] d2[rank] d3[rank]
+right_table_layout r4 r5 values[rank] d0[rank] d1[rank]
+singular_values
+1.0956280247154096e+04
+5.8843292304214347e+03
+5.4635785320901296e+03
+4.6143489562976019e+03
+4.1167523278763420e+03
+2.5389891364289160e+03
+1.7976123650498907e+03
+1.4023546114059329e+03
+1.2213213137039049e+03

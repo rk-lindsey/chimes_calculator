@@ -45,6 +45,475 @@
 
 using namespace LAMMPS_NS;
 
+// ==== CHIMES_PROFILE BLOCK BEGIN ====
+/* ----------------------------------------------------------------------
+   Optional profiling
+
+     -DCHIMES_PROFILE            coarse: one timer read per stage.
+                                 Gives clean 2B / 3B / 4B totals, cluster
+                                 counts and cost per cluster.
+     -DCHIMES_PROFILE_FINE       fine (implies CHIMES_PROFILE): additionally
+                                 splits each body order into its stages
+                                 (distances, reuse prepare, eval variant,
+                                 force+tally) with per-cluster timer reads.
+                                 Cheap clusters get inflated; the tmr%
+                                 column shows by how much.
+     -DCHIMES_PROFILE_EVERY=N    report interval in timesteps (default 100).
+
+   Exclusive "lap" timing: one stopwatch runs from the first line of
+   compute() to its last line. Each lap charges the time since the previous
+   lap to one section and restarts the watch, so sections never overlap,
+   never leave gaps, and add up to 100% of compute(). Loop control, skipped
+   neighbors and scratch zeroing are charged to the stage whose loop they
+   belong to.
+
+   In coarse mode each body order is one lap per loop (the 1-body energy is
+   computed in the 2-body loop and is charged to it).
+
+   The report is organized by body order. Each block shows:
+     items/rank  clusters per rank: atoms, pairs, triplets in the list,
+                 triplets evaluated for 3B, quadruplets evaluated for 4B.
+     us/item     block time per cluster (all ranks summed / all clusters).
+     nzE%        share of evaluated clusters that returned nonzero energy.
+     ms/call     block time per compute() call (per rank).
+     tmr%        estimated share of the block that is timer reads.
+   With -DCHIMES_SUBGRAPH_REUSE a "4-body detail" line adds triplet-group
+   (shared triplet) and reuse statistics.  Rows and blocks a build never
+   visits are not printed.
+------------------------------------------------------------------------- */
+
+#ifdef CHIMES_PROFILE_FINE
+#ifndef CHIMES_PROFILE
+#define CHIMES_PROFILE
+#endif
+#endif
+
+#ifdef CHIMES_PROFILE
+
+#ifndef CHIMES_PROFILE_EVERY
+#define CHIMES_PROFILE_EVERY 100
+#endif
+
+enum ChimesProfGroup
+{
+    PG_1B = 0,
+    PG_2B,
+    PG_3B,
+    PG_4B,
+    PG_NEIGH,      // many-body cluster list build
+    PG_OVERHEAD,   // setup, io, virial, exit
+    PG_N
+};
+
+static const char *chimes_prof_group_name[PG_N] =
+{
+    "1-body",
+    "2-body",
+    "3-body",
+    "4-body",
+    "many-body list build",
+    "overhead"
+};
+
+static const char *chimes_prof_group_item[PG_N] =
+{
+    "atoms",
+    "pairs",
+    "triplets",
+    "quads",
+    "rebuilds",
+    ""
+};
+
+enum ChimesProfID
+{
+    PROF_SETUP = 0,          // ev_setup, locals, scratch allocation
+    PROF_MB_BUILD,           // many-body cluster list build (+ its log output)
+
+    PROF_1B,
+
+    PROF_2B_DIST,            // neighbor loop control + distance
+    PROF_2B_EVAL,
+    PROF_2B_FORCE_TALLY,     // also receives loop exit (and the whole loop in coarse mode)
+
+    PROF_IO,                 // fingerprint / badness file output
+
+    PROF_3B_DIST,            // 3B loop control + distances
+    PROF_3B_EVAL,
+    PROF_3B_FORCE_TALLY,
+
+    PROF_4B_DIST,            // 4B loop control + distances (subgraph reuse: triplet distances once per group)
+    PROF_4B_PREPARE,         // subgraph reuse: B_ijk preparation, once per triplet and type of l
+    PROF_4B_EVAL,
+    PROF_4B_FORCE_TALLY,
+
+    PROF_FDOTR,
+    PROF_OTHER,              // function exit: scratch destructors, etc.
+
+    PROF_N
+};
+
+static const char *chimes_prof_name[PROF_N] =
+{
+    "setup",
+    "build",
+
+    "energy",
+
+    "distance+loop",
+    "eval",
+    "force+tally",
+
+    "io (fingerprint/badness)",
+
+    "distance+loop",
+    "eval",
+    "force+tally",
+
+    "distance+loop",
+    "prepare_reuse",
+    "eval",
+    "force+tally",
+
+    "virial_fdotr",
+    "exit/destructors"
+};
+
+static const int chimes_prof_group[PROF_N] =
+{
+    PG_OVERHEAD, PG_NEIGH,
+    PG_1B,
+    PG_2B, PG_2B, PG_2B,
+    PG_OVERHEAD,
+    PG_3B, PG_3B, PG_3B,
+    PG_4B, PG_4B, PG_4B, PG_4B,
+    PG_OVERHEAD, PG_OVERHEAD
+};
+
+// 1 = evaluation kernel (the actual ChIMES energy/force math), 0 = bookkeeping
+static const int chimes_prof_kernel[PROF_N] =
+{
+    0, 0,
+    1,
+    0, 1, 0,
+    0,
+    0, 1, 0,
+    0, 0, 1, 0,
+    0, 0
+};
+
+// Extra event counters (always on in either mode; one add each)
+enum ChimesProfExtra
+{
+    EX_4B_SEEDS = 0,         // subgraph reuse: triplet groups (quadruplets sharing a triplet)
+    EX_4B_PREP,              // prepare_4B_triplet_reuse calls
+    EX_4B_REUSE,             // quads evaluated through the reuse path
+    EX_N
+};
+
+static_assert(sizeof(chimes_prof_name)   / sizeof(chimes_prof_name[0])   == PROF_N, "chimes_prof_name size");
+static_assert(sizeof(chimes_prof_group)  / sizeof(chimes_prof_group[0])  == PROF_N, "chimes_prof_group size");
+static_assert(sizeof(chimes_prof_kernel) / sizeof(chimes_prof_kernel[0]) == PROF_N, "chimes_prof_kernel size");
+
+struct ChimesProfData
+{
+    double t[PROF_N];       // seconds charged to each section
+    double n[PROF_N];       // counted (per-item / per-event) laps
+    double laps[PROF_N];    // all timer reads charged to the section (for overhead estimate)
+    double items[PG_N];     // clusters handed to the evaluator, per body order
+    double active[PG_N];    // ... of which returned a nonzero energy
+    double extra[EX_N];
+
+    double wall;            // independently measured compute() wall time
+    double ncalls;          // compute() calls since the last report
+    double last;            // stopwatch
+    double start;
+
+    ChimesProfData()
+    {
+        reset();
+        last = start = 0.0;
+    }
+
+    void reset()
+    {
+        for (int i = 0; i < PROF_N; i++)
+        {
+            t[i]    = 0.0;
+            n[i]    = 0.0;
+            laps[i] = 0.0;
+        }
+        for (int g = 0; g < PG_N; g++)
+        {
+            items[g]  = 0.0;
+            active[g] = 0.0;
+        }
+        for (int e = 0; e < EX_N; e++)
+            extra[e] = 0.0;
+        wall   = 0.0;
+        ncalls = 0.0;
+    }
+
+    inline void begin()
+    {
+        start = last = MPI_Wtime();
+    }
+
+    inline void lap(int id, bool counted)
+    {
+        const double now = MPI_Wtime();
+        t[id]    += now - last;
+        laps[id] += 1.0;
+        if (counted)
+            n[id] += 1.0;
+        last = now;
+    }
+
+    inline void end(int id)
+    {
+        lap(id, false);
+        wall   += last - start;
+        ncalls += 1.0;
+    }
+};
+
+static ChimesProfData chimes_prof;
+
+#define CHIMES_PROF_BEGIN()          chimes_prof.begin()
+#define CHIMES_PROF_LAP(id)          chimes_prof.lap((id), true)    // one event of section id ended
+#define CHIMES_PROF_BLOCK_END(id)    chimes_prof.lap((id), false)   // close a loop: charge remainder to id
+#define CHIMES_PROF_END(id)          chimes_prof.end(id)
+#define CHIMES_PROF_COUNT(g)         (chimes_prof.items[(g)] += 1.0)
+#define CHIMES_PROF_ACTIVE(g, e)     do { if ((e) != 0.0) chimes_prof.active[(g)] += 1.0; } while (0)
+#define CHIMES_PROF_EXTRA(x)         (chimes_prof.extra[(x)] += 1.0)
+
+#ifdef CHIMES_PROFILE_FINE
+#define CHIMES_PROF_FINE_LAP(id)     chimes_prof.lap((id), true)
+#else
+#define CHIMES_PROF_FINE_LAP(id)     do { } while (0)
+#endif
+
+static void chimes_profile_report(MPI_Comm world, int me, long long timestep)
+{
+    int nprocs = 1;
+    MPI_Comm_size(world, &nprocs);
+    const double P = (double) nprocs;
+
+    // Cost of one timer read on this rank (used for the overhead estimate)
+    double tick_cost;
+    {
+        const int NT = 20000;
+        double t0 = MPI_Wtime(), dummy = 0.0;
+        for (int it = 0; it < NT; it++)
+            dummy += MPI_Wtime();
+        tick_cost = (MPI_Wtime() - t0) / NT;
+        if (dummy < 0.0) tick_cost = 0.0;   // keep the loop from being optimized away
+    }
+
+    // Pack everything into one buffer so a single SUM and a single MAX reduce do the job.
+    // Group times are summed per rank BEFORE reducing, so the group max_rank is the
+    // slowest rank for that whole body order, not a sum of per-section maxima.
+    enum
+    {
+        O_T     = 0,
+        O_N     = O_T    + PROF_N,
+        O_LAPS  = O_N    + PROF_N,
+        O_GT    = O_LAPS + PROF_N,
+        O_ITEM  = O_GT   + PG_N,
+        O_ACT   = O_ITEM + PG_N,
+        O_EX    = O_ACT  + PG_N,
+        O_WALL  = O_EX   + EX_N,
+        O_CALLS = O_WALL + 1,
+        NBUF    = O_CALLS + 1
+    };
+
+    std::vector<double> loc(NBUF, 0.0), sum(NBUF, 0.0), mx(NBUF, 0.0);
+
+    for (int i = 0; i < PROF_N; i++)
+    {
+        loc[O_T    + i] = chimes_prof.t[i];
+        loc[O_N    + i] = chimes_prof.n[i];
+        loc[O_LAPS + i] = chimes_prof.laps[i];
+        loc[O_GT   + chimes_prof_group[i]] += chimes_prof.t[i];
+    }
+    for (int g = 0; g < PG_N; g++)
+    {
+        loc[O_ITEM + g] = chimes_prof.items[g];
+        loc[O_ACT  + g] = chimes_prof.active[g];
+    }
+    for (int e = 0; e < EX_N; e++)
+        loc[O_EX + e] = chimes_prof.extra[e];
+    loc[O_WALL]  = chimes_prof.wall;
+    loc[O_CALLS] = chimes_prof.ncalls;
+
+    MPI_Reduce(loc.data(), sum.data(), NBUF, MPI_DOUBLE, MPI_SUM, 0, world);
+    MPI_Reduce(loc.data(), mx.data(),  NBUF, MPI_DOUBLE, MPI_MAX, 0, world);
+
+    if (me == 0)
+    {
+        double avg_sum = 0.0;
+        for (int i = 0; i < PROF_N; i++)
+            avg_sum += sum[O_T + i] / P;
+
+        const double denom  = (avg_sum > 0.0) ? avg_sum : 1.0;
+        const double ncalls = (sum[O_CALLS] > 0.0) ? sum[O_CALLS] / P : 1.0;
+
+        double g_avg[PG_N], g_ker[PG_N], g_ovh[PG_N], g_laps[PG_N];
+        int    g_rows[PG_N];
+        for (int g = 0; g < PG_N; g++)
+        {
+            g_avg[g]  = sum[O_GT + g] / P;
+            g_ker[g]  = 0.0;
+            g_ovh[g]  = 0.0;
+            g_laps[g] = 0.0;
+            g_rows[g] = 0;
+        }
+        double ovh_total = 0.0;
+        for (int i = 0; i < PROF_N; i++)
+        {
+            const int g = chimes_prof_group[i];
+            const double ovh = (sum[O_LAPS + i] / P) * tick_cost;
+            if (chimes_prof_kernel[i])
+                g_ker[g] += sum[O_T + i] / P;
+            g_ovh[g]  += ovh;
+            g_laps[g] += sum[O_LAPS + i];
+            ovh_total += ovh;
+            if (sum[O_LAPS + i] > 0.0)
+                g_rows[g]++;
+        }
+
+        const std::string rule(118, '-');
+        const std::string dbl (118, '=');
+
+#ifdef CHIMES_PROFILE_FINE
+        const char *mode = "fine (per-cluster split)";
+#else
+        const char *mode = "coarse (per-block)";
+#endif
+
+        printf("\n%s\n", dbl.c_str());
+        printf("CHIMES_PROFILE step %lld | PairCHIMES::compute() | %.0f call(s) since last report | %d rank(s) | %s\n", timestep, ncalls, nprocs, mode);
+        printf("Exclusive timing: rows never overlap and sum to 100%% of compute(). %%comp uses rank-averaged time;" " imbal = max_rank/avg_rank.\n");
+        printf("Indented rows split a block (items = timed calls); rows marked * are evaluation kernels, the rest bookkeeping.\n");
+        printf("%s\n", rule.c_str());
+        printf("%-34s%12s%12s%9s%7s%13s%11s%8s%10s%7s\n", "block", "avg_rank(s)", "max_rank(s)", "%comp", "imbal", "items/rank", "us/item", "nzE%", "ms/call", "tmr%");
+        printf("%s\n", rule.c_str());
+
+        const int order[PG_N] = { PG_1B, PG_2B, PG_3B, PG_4B, PG_NEIGH, PG_OVERHEAD };
+
+        for (int oi = 0; oi < PG_N; oi++)
+        {
+            const int g = order[oi];
+
+            if (g == PG_NEIGH)
+                printf("%s\n", rule.c_str());
+
+            const double avg   = g_avg[g];
+            const double mxg   = mx[O_GT + g];
+            const double items = sum[O_ITEM + g];
+            const double act   = sum[O_ACT + g];
+
+            // Blocks this build never visits are not printed
+            if (g_laps[g] <= 0.0 && items <= 0.0)
+                continue;
+
+            char label[64];
+            if (chimes_prof_group_item[g][0] != '\0')
+                snprintf(label, sizeof(label), "%s [%s]", chimes_prof_group_name[g], chimes_prof_group_item[g]);
+            else
+                snprintf(label, sizeof(label), "%s", chimes_prof_group_name[g]);
+
+            printf("%-34s%12.4e%12.4e%8.2f%%%7.2f", label, avg, mxg, 100.0 * avg / denom, (avg > 0.0) ? mxg / avg : 0.0);
+
+            if (items > 0.0)
+                printf("%13.5g%11.4g", items / P, 1.0e6 * sum[O_GT + g] / items);
+            else
+                printf("%13s%11s", "-", "-");
+
+            if ((g == PG_2B || g == PG_3B || g == PG_4B) && items > 0.0)
+                printf("%7.1f%%", 100.0 * act / items);
+            else
+                printf("%8s", "-");
+
+            printf("%10.4f%6.1f%%\n", 1.0e3 * avg / ncalls, (avg > 0.0) ? 100.0 * g_ovh[g] / avg : 0.0);
+
+            // Sub-rows only when the block was actually split (fine mode, or several stages)
+            if (g_rows[g] < 2)
+                continue;
+
+            for (int i = 0; i < PROF_N; i++)
+            {
+                if (chimes_prof_group[i] != g || sum[O_LAPS + i] <= 0.0)
+                    continue;
+
+                const double a    = sum[O_T + i] / P;
+                const double ovh  = (sum[O_LAPS + i] / P) * tick_cost;
+                const double nsum = sum[O_N + i];
+
+                char sublabel[64];
+                snprintf(sublabel, sizeof(sublabel), "  %c %s", chimes_prof_kernel[i] ? '*' : ' ', chimes_prof_name[i]);
+
+                printf("%-34s%12.4e%12.4e%8.2f%%%7.2f", sublabel, a, mx[O_T + i], 100.0 * a / denom, (a > 0.0) ? mx[O_T + i] / a : 0.0);
+
+                if (nsum > 0.0)
+                    printf("%13.5g%11.4g", nsum / P, 1.0e6 * sum[O_T + i] / nsum);
+                else
+                    printf("%13s%11s", "-", "-");
+
+                printf("%8s%10.4f%6.1f%%\n", "", 1.0e3 * a / ncalls, (a > 0.0) ? 100.0 * ovh / a : 0.0);
+            }
+        }
+
+        printf("%s\n", rule.c_str());
+        printf("%-34s%12.4e%12s%8.2f%%\n", "SUM of rows", avg_sum, "", 100.0 * avg_sum / denom);
+        printf("%-34s%12.4e%12.4e%8s%7.2f\n", "compute() wall", sum[O_WALL] / P, mx[O_WALL], "", (sum[O_WALL] > 0.0) ? mx[O_WALL] / (sum[O_WALL] / P) : 0.0);
+        printf("%-34s%12.4e\n", "unaccounted", sum[O_WALL] / P - avg_sum);
+        printf("%s\n", rule.c_str());
+
+        // Headline: how the n-body cost splits
+        const double b  = g_avg[PG_2B] + g_avg[PG_3B] + g_avg[PG_4B];
+        const double bd = (b > 0.0) ? b : 1.0;
+        printf("Body-order split of n-body time (%.4e s/rank, %.2f%% of compute):  2B %5.1f%% | 3B %5.1f%% | 4B %5.1f%%", b, 100.0 * b / denom, 100.0 * g_avg[PG_2B] / bd, 100.0 * g_avg[PG_3B] / bd, 100.0 * g_avg[PG_4B] / bd);
+        printf("\n");
+#ifdef CHIMES_PROFILE_FINE
+        const double bk  = g_ker[PG_2B] + g_ker[PG_3B] + g_ker[PG_4B];
+        const double bkd = (bk > 0.0) ? bk : 1.0;
+        printf("  eval kernels only        (%.4e s/rank, %.2f%% of compute):  2B %5.1f%% | 3B %5.1f%% | 4B %5.1f%%\n", bk, 100.0 * bk / denom, 100.0 * g_ker[PG_2B] / bkd, 100.0 * g_ker[PG_3B] / bkd, 100.0 * g_ker[PG_4B] / bkd);
+#else
+        printf("  (build with -DCHIMES_PROFILE_FINE to split each body order into its stages)\n");
+#endif
+
+        const double seeds = sum[O_EX + EX_4B_SEEDS];
+        if (seeds > 0.0)
+        {
+            const double quads = sum[O_ITEM + PG_4B];
+            printf("4-body detail: %.5g triplet groups/rank | %.2f quads/group | %.3f prepares/group | %.1f%% of quads via reuse\n", seeds / P, quads / seeds, sum[O_EX + EX_4B_PREP] / seeds, (quads > 0.0) ? 100.0 * sum[O_EX + EX_4B_REUSE] / quads : 0.0);
+        }
+
+        if (g_laps[PG_NEIGH] > 0.0)
+            printf("Many-body list build: %.2f%% of compute over %.0f rebuild(s)/rank.\n", 100.0 * g_avg[PG_NEIGH] / denom, sum[O_ITEM + PG_NEIGH] / P);
+        printf("Est. timer overhead: %.4e s/rank (%.2f%% of compute), %.1f ns per timer read; included in the rows above.\n", ovh_total, 100.0 * ovh_total / denom, 1.0e9 * tick_cost);
+        printf("%s\n\n", dbl.c_str());
+        fflush(stdout);
+    }
+
+    chimes_prof.reset();
+}
+
+#else
+
+#define CHIMES_PROF_BEGIN()          do { } while (0)
+#define CHIMES_PROF_LAP(id)          do { } while (0)
+#define CHIMES_PROF_BLOCK_END(id)    do { } while (0)
+#define CHIMES_PROF_END(id)          do { } while (0)
+#define CHIMES_PROF_COUNT(g)         do { } while (0)
+#define CHIMES_PROF_ACTIVE(g, e)     do { } while (0)
+#define CHIMES_PROF_EXTRA(x)         do { } while (0)
+#define CHIMES_PROF_FINE_LAP(id)     do { } while (0)
+
+#endif
+// ==== CHIMES_PROFILE BLOCK END ====
+
 /*	Functions required by LAMMPS:
 
 
@@ -340,6 +809,9 @@ void PairCHIMES::build_mb_neighlists()
 	
 	neighborlist_3mers.clear();
 	neighborlist_4mers.clear();
+#ifdef CHIMES_SUBGRAPH_REUSE
+	neighborlist_4mer_groups.clear();
+#endif
 	
 	int i,j,k,l,inum,jnum,knum,lnum, ii, jj, kk, ll;		 // Local iterator vars
 	int *ilist,*jlist,*klist,*llist, *numneigh,**firstneigh; // Local neighborlist vars
@@ -444,6 +916,10 @@ void PairCHIMES::build_mb_neighlists()
 					)
 					continue;
 
+#ifdef CHIMES_SUBGRAPH_REUSE
+				const int group_begin = (int) neighborlist_4mers.size();
+#endif
+
 				llist = firstneigh[i];	
 				lnum  = numneigh[i];	
 					
@@ -492,14 +968,189 @@ void PairCHIMES::build_mb_neighlists()
 					neighborlist_4mers.push_back(tmp_4mer);
 					
 				}				
+
+#ifdef CHIMES_SUBGRAPH_REUSE
+				// The l loop is innermost, so the quadruplets of this triplet are contiguous
+				if ((int) neighborlist_4mers.size() > group_begin)
+					neighborlist_4mer_groups.push_back(std::make_pair(group_begin, (int) neighborlist_4mers.size()));
+#endif
 			}
 		}
 	}
 
 }
 
+#ifdef TABULATION
+/* ----------------------------------------------------------------------
+   4-body tensor decompositions / tables for the current dist_4b, dr_4b and
+   typ_idxs_4b (precedence: CP direct > CP tables > SVD 4|2 > SVD 3|3).
+   Returns false when none is in use, so that the caller evaluates the
+   polynomial.  Each evaluator falls back to the polynomial for cluster types
+   without a decomposition.
+------------------------------------------------------------------------- */
+
+bool PairCHIMES::eval_4B_tab(std::vector<double> & stensor, chimes4BTmp & tmp, double & energy)
+{
+	if (chimes_calculator.tabulate_4B_cp_direct)
+		chimes_calculator.compute_4B_cp_direct(dist_4b, dr_4b, typ_idxs_4b, force_4b, stensor, energy, tmp);
+	else if (chimes_calculator.tabulate_4B_cp)
+		chimes_calculator.compute_4B_cp_tab(dist_4b, dr_4b, typ_idxs_4b, force_4b, stensor, energy, tmp);
+	else if (chimes_calculator.tabulate_4B_svd4x2)
+		chimes_calculator.compute_4B_svd4x2_tab(dist_4b, dr_4b, typ_idxs_4b, force_4b, stensor, energy, tmp);
+	else if (chimes_calculator.tabulate_4B_svd3x3)
+		chimes_calculator.compute_4B_svd3x3_tab(dist_4b, dr_4b, typ_idxs_4b, force_4b, stensor, energy, tmp);
+	else
+		return false;
+
+	return true;
+}
+#endif
+
+#ifdef CHIMES_SUBGRAPH_REUSE
+/* ----------------------------------------------------------------------
+   4-body subgraph reuse (SGR).  The quadruplets i,j,k,l of one triplet i,j,k
+   are contiguous in neighborlist_4mers (neighborlist_4mer_groups holds their
+   [begin,end) ranges).  For each group the contraction over the shared
+   distances rij, rik and rjk (B_ijk; for SVD 3|3 and CP its triplet-side
+   factors) is prepared once per type of the fourth atom and reused for every
+   l, which then only adds its ril, rjl and rkl terms.  Cluster types without
+   reuse support (e.g. SVD 4|2) are evaluated directly.
+------------------------------------------------------------------------- */
+
+void PairCHIMES::compute_4B_sgr(std::vector<double> & stensor, chimes4BTmp & tmp)
+{
+	double 	**f    = atom -> f;
+	int 	*type  = atom -> type;
+	int     atmidxlst[6][2];
+	double  energy;
+	int     i, j, k, l, idx;
+
+	std::vector<double> trip_dx(3);   // rij, rik, rjk
+
+	const int ntypes = chimes_calculator.natmtyps;
+
+	if ((int) reuse_pool.size() != ntypes)
+		reuse_pool.resize(ntypes);
+
+	for (size_t g = 0; g < neighborlist_4mer_groups.size(); g++)
+	{
+		const int q_begin = neighborlist_4mer_groups[g].first;
+		const int q_end   = neighborlist_4mer_groups[g].second;
+
+		i = neighborlist_4mers[q_begin][0];
+		j = neighborlist_4mers[q_begin][1];
+		k = neighborlist_4mers[q_begin][2];
+
+		// Shared triplet, runtime pair slots 0 = ij, 1 = ik, 3 = jk
+
+		dist_4b[0] = get_dist(i,j,&dr_4b[0*CHDIM]);
+		dist_4b[1] = get_dist(i,k,&dr_4b[1*CHDIM]);
+		dist_4b[3] = get_dist(j,k,&dr_4b[3*CHDIM]);
+
+		// Shared triplet outside the 4B cutoff (the list is built with the neighbor skin): no
+		// quadruplet of the group contributes
+		if (dist_4b[0] >= maxcut_4b || dist_4b[1] >= maxcut_4b || dist_4b[3] >= maxcut_4b)
+			continue;
+
+		trip_dx[0] = dist_4b[0];
+		trip_dx[1] = dist_4b[1];
+		trip_dx[2] = dist_4b[3];
+
+		typ_idxs_4b[0] = chimes_type[type[i]-1];
+		typ_idxs_4b[1] = chimes_type[type[j]-1];
+		typ_idxs_4b[2] = chimes_type[type[k]-1];
+
+		reuse_state.assign(ntypes, -1);   // -1: not prepared for this type of l, 0: evaluate directly, 1: reuse
+
+		CHIMES_PROF_EXTRA(EX_4B_SEEDS);
+
+		for (int q = q_begin; q < q_end; q++)
+		{
+			l = neighborlist_4mers[q][3];
+
+			dist_4b[2] = get_dist(i,l,&dr_4b[2*CHDIM]);
+			dist_4b[4] = get_dist(j,l,&dr_4b[4*CHDIM]);
+			dist_4b[5] = get_dist(k,l,&dr_4b[5*CHDIM]);
+
+			if (dist_4b[2] >= maxcut_4b || dist_4b[4] >= maxcut_4b || dist_4b[5] >= maxcut_4b)
+				continue;
+
+			const int type_l = chimes_type[type[l]-1];
+
+			typ_idxs_4b[3] = type_l;
+
+			CHIMES_PROF_FINE_LAP(PROF_4B_DIST);
+
+			if (reuse_state[type_l] < 0)
+			{
+				const bool ok = chimes_calculator.prepare_4B_triplet_reuse(trip_dx, typ_idxs_4b, tmp, reuse_pool[type_l]);
+
+				reuse_state[type_l] = (ok && reuse_pool[type_l].valid) ? 1 : 0;
+
+				CHIMES_PROF_EXTRA(EX_4B_PREP);
+				CHIMES_PROF_FINE_LAP(PROF_4B_PREPARE);
+			}
+
+			std::fill(force_4b.begin(), force_4b.end(), 0.0) ;
+			std::fill(stensor.begin(), stensor.end(), 0.0) ;
+
+			energy = 0.0 ;
+
+			if (reuse_state[type_l] == 1)
+			{
+				chimes_calculator.compute_4B_from_triplet_reuse(dist_4b, dr_4b, typ_idxs_4b, reuse_pool[type_l], force_4b, stensor, energy, tmp);
+
+				CHIMES_PROF_EXTRA(EX_4B_REUSE);
+			}
+			else
+			{
+#ifdef TABULATION
+				if (!eval_4B_tab(stensor, tmp, energy))
+#endif
+					chimes_calculator.compute_4B(dist_4b, dr_4b, typ_idxs_4b, force_4b, stensor, energy, tmp);
+			}
+
+			CHIMES_PROF_COUNT(PG_4B);
+			CHIMES_PROF_ACTIVE(PG_4B, energy);
+			CHIMES_PROF_FINE_LAP(PROF_4B_EVAL);
+
+			for (idx=0; idx<3; idx++)
+			{
+				f[i][idx] += force_4b[0*CHDIM+idx] ;
+				f[j][idx] += force_4b[1*CHDIM+idx] ;
+				f[k][idx] += force_4b[2*CHDIM+idx] ;
+				f[l][idx] += force_4b[3*CHDIM+idx] ;
+			}
+
+			if (vflag_atom)
+			{
+				atmidxlst[0][0] = i;
+				atmidxlst[0][1] = j;
+				atmidxlst[1][0] = i;
+				atmidxlst[1][1] = k;
+				atmidxlst[2][0] = i;
+				atmidxlst[2][1] = l;
+				atmidxlst[3][0] = j;
+				atmidxlst[3][1] = k;
+				atmidxlst[4][0] = j;
+				atmidxlst[4][1] = l;
+				atmidxlst[5][0] = k;
+				atmidxlst[5][1] = l;
+			}
+
+			if (evflag)
+				ev_tally_mb(4, 6, atmidxlst, energy, stensor);
+
+			CHIMES_PROF_FINE_LAP(PROF_4B_FORCE_TALLY);
+		}
+	}
+}
+#endif
+
 void PairCHIMES::compute(int eflag, int vflag)
 {
+	CHIMES_PROF_BEGIN();
+
 	// Vars for access to chimesFF compute_XB functions
 	
 	std::vector  <double>  stensor(6);	// pointers to system stress tensor
@@ -568,6 +1219,8 @@ void PairCHIMES::compute(int eflag, int vflag)
     chimes2BTmp chimes_2btmp(chimes_calculator.poly_orders[0]) ;
     chimes3BTmp chimes_3btmp(chimes_calculator.poly_orders[1]) ;
     chimes4BTmp chimes_4btmp(chimes_calculator.poly_orders[2]) ;      
+
+	CHIMES_PROF_LAP(PROF_SETUP);
 	
 	// Build the ChIMES many-body neighbor lists.. only do so when LAMMPS neighborlist has been updated
 	
@@ -583,6 +1236,9 @@ void PairCHIMES::compute(int eflag, int vflag)
 			std::cout << "	Rank " << me << " 4-body list size: " << neighborlist_4mers.size() << std::endl;
 			std::cout << "	...update complete" << std::endl;
 		}
+
+		CHIMES_PROF_COUNT(PG_NEIGH);
+		CHIMES_PROF_LAP(PROF_MB_BUILD);
 	}
     
     // Prepare the badness variable
@@ -608,6 +1264,9 @@ void PairCHIMES::compute(int eflag, int vflag)
 		energy = 0.0;
 		
 		chimes_calculator.compute_1B(chimes_type[type[i]-1], energy);
+
+		CHIMES_PROF_COUNT(PG_1B);
+		CHIMES_PROF_FINE_LAP(PROF_1B);
         
         atmidxlst[0][0] = i;
 		
@@ -632,6 +1291,8 @@ void PairCHIMES::compute(int eflag, int vflag)
 			// Get distance using ghost atoms... don't need MIC since we're using ghost atoms
 
 			dist = get_dist(i,j,&dr[0]);
+
+			CHIMES_PROF_FINE_LAP(PROF_2B_DIST);
 			
 			typ_idxs_2b[0] = chimes_type[type[i]-1]; // Type (index) of the current atom... subtract 1 to account for chimesFF vs LAMMPS numbering convention
 			typ_idxs_2b[1] = chimes_type[type[j]-1];
@@ -659,6 +1320,11 @@ void PairCHIMES::compute(int eflag, int vflag)
 			#ifdef FINGERPRINT
 			}
 			#endif
+
+			CHIMES_PROF_COUNT(PG_2B);
+			CHIMES_PROF_ACTIVE(PG_2B, energy);
+			CHIMES_PROF_FINE_LAP(PROF_2B_EVAL);
+
 			for (idx=0; idx<3; idx++)
 			{
 				f[i][idx] += force_2b[0*CHDIM+idx] ;
@@ -677,8 +1343,13 @@ void PairCHIMES::compute(int eflag, int vflag)
 			
 			if (evflag)
 				ev_tally_mb(2, 1, atmidxlst, energy, stensor);         
+
+			CHIMES_PROF_FINE_LAP(PROF_2B_FORCE_TALLY);
 		}
 	}
+
+	CHIMES_PROF_BLOCK_END(PROF_2B_FORCE_TALLY);
+
 	#ifdef FINGERPRINT
 	std::string ts = std::to_string(update->ntimestep);
 	if (tmp_FP)
@@ -693,6 +1364,8 @@ void PairCHIMES::compute(int eflag, int vflag)
     if (for_fitting)
         if(update->ntimestep % output->every_dump[0] == 0)
             badness_stream << update->ntimestep << " " <<  chimes_calculator.get_badness() << endl;
+	CHIMES_PROF_LAP(PROF_IO);
+
 
 	// if (chimes_calculator.poly_orders[1] > 0 || tmp_FP)
 	if (chimes_calculator.poly_orders[1] > 0)
@@ -710,6 +1383,8 @@ void PairCHIMES::compute(int eflag, int vflag)
 			dist_3b[0] = get_dist(i,j,&dr_3b[0*CHDIM]);
 			dist_3b[1] = get_dist(i,k,&dr_3b[1*CHDIM]);
 			dist_3b[2] = get_dist(j,k,&dr_3b[2*CHDIM]);
+
+			CHIMES_PROF_FINE_LAP(PROF_3B_DIST);
 
 			typ_idxs_3b[0] = chimes_type[type[i]-1];
 			typ_idxs_3b[1] = chimes_type[type[j]-1];
@@ -738,6 +1413,10 @@ void PairCHIMES::compute(int eflag, int vflag)
 			}
 			#endif
 
+			CHIMES_PROF_COUNT(PG_3B);
+			CHIMES_PROF_ACTIVE(PG_3B, energy);
+			CHIMES_PROF_FINE_LAP(PROF_3B_EVAL);
+
 			for (idx=0; idx<3; idx++)
 			{
 				f[i][idx] += force_3b[0*CHDIM+idx] ;
@@ -757,8 +1436,13 @@ void PairCHIMES::compute(int eflag, int vflag)
 			
 			if (evflag)
 				ev_tally_mb(3, 3, atmidxlst, energy, stensor);		            
+
+			CHIMES_PROF_FINE_LAP(PROF_3B_FORCE_TALLY);
 		}		
 	}
+
+	CHIMES_PROF_BLOCK_END(PROF_3B_FORCE_TALLY);
+
 	#ifdef FINGERPRINT
 	if (tmp_FP)
 	{
@@ -776,6 +1460,23 @@ void PairCHIMES::compute(int eflag, int vflag)
 		// Compute 4-body interactions
 		////////////////////////////////////////
 
+#ifdef TABULATION
+		// With a 4B decomposition/table, quadruplets outside the 4B cutoff (the list is built with
+		// the neighbor skin) are skipped before they are evaluated
+		const bool skip_4b_out = chimes_calculator.tabulate_4B_cp_direct || chimes_calculator.tabulate_4B_cp
+		                      || chimes_calculator.tabulate_4B_svd4x2 || chimes_calculator.tabulate_4B_svd3x3;
+#endif
+
+#ifdef CHIMES_SUBGRAPH_REUSE
+		bool use_sgr = true;
+
+#ifdef FINGERPRINT
+		use_sgr = !tmp_FP;	// fingerprint steps evaluate every quadruplet directly (its distances are recorded)
+#endif
+		if (use_sgr)
+			compute_4B_sgr(stensor, chimes_4btmp);
+		else
+#endif
 		for (ii = 0; ii < neighborlist_4mers.size(); ii++)		
 		{
 			i     = neighborlist_4mers[ii][0];
@@ -790,16 +1491,30 @@ void PairCHIMES::compute(int eflag, int vflag)
 			dist_4b[4] = get_dist(j,l,&dr_4b[4*CHDIM]);
 			dist_4b[5] = get_dist(k,l,&dr_4b[5*CHDIM]);
 
+#ifdef TABULATION
+			// Skip quadruplets with any of their six distances at or beyond the largest 4B cutoff:
+			// Implemented for consistency with the modified subgraph reuse neighborlist modifications
+			if (skip_4b_out && (dist_4b[0] >= maxcut_4b || dist_4b[1] >= maxcut_4b || dist_4b[2] >= maxcut_4b ||
+			                    dist_4b[3] >= maxcut_4b || dist_4b[4] >= maxcut_4b || dist_4b[5] >= maxcut_4b))
+				continue;
+#endif
+
 			typ_idxs_4b[0] = chimes_type[type[i]-1];
 			typ_idxs_4b[1] = chimes_type[type[j]-1];
 			typ_idxs_4b[2] = chimes_type[type[k]-1];
 			typ_idxs_4b[3] = chimes_type[type[l]-1];
+
+			CHIMES_PROF_FINE_LAP(PROF_4B_DIST);
 
 			std::fill(force_4b.begin(), force_4b.end(), 0.0) ;
 			std::fill(stensor.begin(), stensor.end(), 0.0) ;
 
 			energy = 0.0 ;	
 			
+#ifdef TABULATION
+			if (!eval_4B_tab(stensor, chimes_4btmp, energy))	// 4B decompositions/tables, else the polynomial
+#endif
+			{
 			#ifdef FINGERPRINT
 			valid_order = (tag[i] < tag[j] && tag[j] < tag[k] && tag[k] < tag[l]);
 			if (tmp_FP && valid_order){
@@ -811,6 +1526,11 @@ void PairCHIMES::compute(int eflag, int vflag)
 			#ifdef FINGERPRINT
 			}
 			#endif
+			}
+
+			CHIMES_PROF_COUNT(PG_4B);
+			CHIMES_PROF_ACTIVE(PG_4B, energy);
+			CHIMES_PROF_FINE_LAP(PROF_4B_EVAL);
 
 			for (idx=0; idx<3; idx++)
 			{
@@ -838,9 +1558,14 @@ void PairCHIMES::compute(int eflag, int vflag)
 			
 			if (evflag)
 				ev_tally_mb(4, 6, atmidxlst, energy, stensor);	
+
+			CHIMES_PROF_FINE_LAP(PROF_4B_FORCE_TALLY);
             
 		}
 	}
+
+	CHIMES_PROF_BLOCK_END(PROF_4B_FORCE_TALLY);
+
 	#ifdef FINGERPRINT
 	if (tmp_FP)
 	{
@@ -852,6 +1577,15 @@ void PairCHIMES::compute(int eflag, int vflag)
 
 if (vflag_fdotr) 
         virial_fdotr_compute();
+
+	CHIMES_PROF_LAP(PROF_FDOTR);
+
+#ifdef CHIMES_PROFILE
+	CHIMES_PROF_END(PROF_OTHER);
+
+	if (update->ntimestep % CHIMES_PROFILE_EVERY == 0)
+		chimes_profile_report(world, comm->me, static_cast<long long>(update->ntimestep));
+#endif
 
 	return;
 }
