@@ -1,0 +1,49 @@
+########################################
+########################################
+# NVE MD simulation using ChIMES (Carbon 2.0 small model) with the 4-body interaction
+# evaluated by CPD-Poly (exact CP factors, 4B CP DIRECT)
+#
+# Requires ./install.sh TABULATION (or TABULATION_PROF, which adds 4-body subgraph reuse;
+# both must reproduce expected_output)
+########################################
+########################################
+
+########################################
+# GENERAL CONTROLS
+######################################## 
+
+units           real                          # Required for CHIMES pair style
+newton          on                            # Required for CHIMES pair style
+atom_style      atomic                        # Required for CHIMES pair style
+atom_modify     sort 0 0.0                    # Required for CHIMES pair style
+atom_modify     map array                     # Required for CHIMES pair style
+ 
+neighbor        1.5 bin
+neigh_modify    delay 0 every 1 check yes     # Required for CHIMES pair style
+ 
+########################################
+# INITIALIZATION CONTROLS
+########################################
+
+read_data       ./data.in
+velocity        all create 3000 1234 dist gaussian mom yes rot yes loop all
+
+########################################
+# FORCE FIELD CONTROLS 
+########################################
+
+pair_style      chimesFF 
+pair_coeff      * * params.txt
+
+########################################
+# RUN, DUMP, AND THERMO CONTROLS 
+########################################
+
+fix             1 all nve
+
+thermo_style    custom step time temp press density ke pe etotal econserve 
+thermo_modify   line one format float %20.5f flush yes
+thermo          10
+
+timestep        0.5
+run             100

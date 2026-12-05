@@ -70,6 +70,11 @@ namespace LAMMPS_NS
 			
 			std::vector<std::vector<int> > neighborlist_3mers;	// custom neighbor list; neighborlist_Xmers[cluster idx][atom in cluster idx]
 			std::vector<std::vector<int> > neighborlist_4mers;
+#ifdef CHIMES_SUBGRAPH_REUSE
+			std::vector<std::pair<int,int> > neighborlist_4mer_groups;	// [begin, end) of the neighborlist_4mers entries sharing a triplet
+			std::vector<chimesFF::chimes4BTripletReuseTmp> reuse_pool;	// subgraph reuse: B_ijk per type of the fourth atom
+			std::vector<int> reuse_state;								// per type of the fourth atom: -1 not prepared, 0 direct, 1 reuse
+#endif
             
             // Prepare files necessary for ChIMES fitting 
             
@@ -116,6 +121,12 @@ namespace LAMMPS_NS
 			double init_one(int i, int j);	
 			void   compute(int eflag, int vflag);
 			void   build_mb_neighlists();
+#ifdef TABULATION
+			bool   eval_4B_tab(std::vector<double> & stensor, chimes4BTmp & tmp, double & energy);
+#endif
+#ifdef CHIMES_SUBGRAPH_REUSE
+			void   compute_4B_sgr(std::vector<double> & stensor, chimes4BTmp & tmp);
+#endif
 		    inline double get_dist(int i, int j, double* dr);
 		    inline double get_dist(int i, int j);
 			void   set_chimes_type();

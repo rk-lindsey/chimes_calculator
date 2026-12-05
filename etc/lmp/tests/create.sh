@@ -80,3 +80,15 @@ mkdir expected_output > /dev/null 2>&1
 mv log.lammps out.lammps expected_output
 cd - > /dev/null 2>&1 
 
+# 4-body tensor decompositions (CPD and SVD)
+
+for i in example-tabulate_4b_cpd_direct example-tabulate_4b_cpd_tables example-tabulate_4b_svd3x3 example-tabulate_4b_svd4x2
+do
+	echo "Working on $i"
+	cd $i
+	srun -n 36 ../../exe/lmp_mpi_chimes -i in.lammps >  out.lammps
+	mkdir expected_output > /dev/null 2>&1
+	mv log.lammps out.lammps expected_output
+	cd - > /dev/null 2>&1 
+done
+

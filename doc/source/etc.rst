@@ -42,7 +42,7 @@ The install script compiles with LAMMPS packages ``manybody`` and ``extra-pair``
 
 .. Tip ::
 
-    Additional flags can be specified during installation to enable features such as model tabulation and configuration fingerprint generation. For more details, see the :ref:`utils` page.
+    Additional flags can be specified during installation to enable features such as model tabulation (``./install.sh TABULATION``, ``TABULATION_PROF`` or ``BOTH``) and configuration fingerprint generation (``./install.sh FINGERPRINT``). For more details, see :ref:`tabulation` and the :ref:`utils` page.
     
 
 Running

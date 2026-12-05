@@ -1,0 +1,16 @@
+quad_type 0
+method cp_factorized_1d
+pair_types_original CC CC CC CC CC CC
+pair_types_canonical CC CC CC CC CC CC
+canon_to_param 0 1 2 3 4 5
+max_orders 2 2 2 2 2 2
+rank 57
+coefficient_relative_frobenius_error 1.8314867575111134e-15
+grid_step 2.0000000000000000e-02
+slot_files
+0 chimes_4b_cp.type_0.rank_57.slot0.dat
+1 chimes_4b_cp.type_0.rank_57.slot1.dat
+2 chimes_4b_cp.type_0.rank_57.slot2.dat
+3 chimes_4b_cp.type_0.rank_57.slot3.dat
+4 chimes_4b_cp.type_0.rank_57.slot4.dat
+5 chimes_4b_cp.type_0.rank_57.slot5.dat

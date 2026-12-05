@@ -1,0 +1,130 @@
+LAMMPS (29 Aug 2024 - Update 1)
+########################################
+########################################
+# NVE MD simulation using ChIMES (Carbon 2.0 small model) with the 4-body interaction
+# evaluated by CPD-Tab (CP factor tables, 4B CP TABLES)
+#
+# Requires ./install.sh TABULATION (or TABULATION_PROF, which adds 4-body subgraph reuse;
+# both must reproduce expected_output)
+########################################
+########################################
+
+########################################
+# GENERAL CONTROLS
+########################################
+
+units           real                          # Required for CHIMES pair style
+newton          on                            # Required for CHIMES pair style
+atom_style      atomic                        # Required for CHIMES pair style
+atom_modify     sort 0 0.0                    # Required for CHIMES pair style
+atom_modify     map array                     # Required for CHIMES pair style
+
+neighbor        1.5 bin
+neigh_modify    delay 0 every 1 check yes     # Required for CHIMES pair style
+
+########################################
+# INITIALIZATION CONTROLS
+########################################
+
+read_data       ./data.in
+Reading data file ...
+  orthogonal box = (0 0 0) to (14.69002 14.69002 14.69002)
+  1 by 1 by 2 MPI processor grid
+  reading atoms ...
+  512 atoms
+  read_data CPU = 0.003 seconds
+velocity        all create 3000 1234 dist gaussian mom yes rot yes loop all
+
+########################################
+# FORCE FIELD CONTROLS
+########################################
+
+pair_style      chimesFF
+pair_coeff      * * params.txt
+
+########################################
+# RUN, DUMP, AND THERMO CONTROLS
+########################################
+
+fix             1 all nve
+
+thermo_style    custom step time temp press density ke pe etotal econserve
+thermo_modify   line one format float %20.5f flush yes
+thermo          10
+
+timestep        0.5
+run             100
+
+CITE-CITE-CITE-CITE-CITE-CITE-CITE-CITE-CITE-CITE-CITE-CITE-CITE
+
+Your simulation uses code contributions which should be cited:
+
+- Type Label Framework: https://doi.org/10.1021/acs.jpcb.3c08419
+
+@Article{Gissinger24,
+ author = {Jacob R. Gissinger, Ilia Nikiforov, Yaser Afshar, Brendon Waters, Moon-ki Choi, Daniel S. Karls, Alexander Stukowski, Wonpil Im, Hendrik Heinz, Axel Kohlmeyer, and Ellad B. Tadmor},
+ title = {Type Label Framework for Bonded Force Fields in LAMMPS},
+ journal = {J. Phys. Chem. B},
+ year =    2024,
+ volume =  128,
+ number =  13,
+ pages =   {3282–-3297}
+}
+
+CITE-CITE-CITE-CITE-CITE-CITE-CITE-CITE-CITE-CITE-CITE-CITE-CITE
+
+Generated 0 of 0 mixed pair_coeff terms from geometric mixing rule
+Neighbor list info ...
+  update: every = 1 steps, delay = 0 steps, check = yes
+  max neighbors/atom: 2000, page size: 100000
+  master list distance cutoff = 6.5
+  ghost atom cutoff = 6.5
+  binsize = 3.25, bins = 5 5 5
+  1 neighbor lists, perpetual/occasional/extra = 1 0 0
+  (1) pair chimesFF, perpetual
+      attributes: full, newton on, ghost
+      pair build: full/bin/ghost
+      stencil: full/ghost/bin/3d
+      bin: standard
+Per MPI rank memory allocation (min/avg/max) = 4.217 | 4.217 | 4.217 Mbytes
+   Step          Time           Temp          Press         Density         KinEng         PotEng         TotEng       Econserve   
+         0               0.00000           3000.00000        -243441.61862              3.22122           4569.58181        -106757.39834        -102187.81653        -102187.81653
+        10               5.00000           1383.70754        -193104.67709              3.22122           2107.65493        -104290.08505        -102182.43013        -102182.43013
+        20              10.00000            525.48290        -180169.01787              3.22122            800.41236        -102982.11782        -102181.70545        -102181.70545
+        30              15.00000           1509.00203        -209534.39842              3.22122           2298.50273        -104483.16636        -102184.66363        -102184.66363
+        40              20.00000           1711.64392        -213071.12695              3.22122           2607.16564        -104791.38608        -102184.22043        -102184.22043
+        50              25.00000           1331.23455        -198489.82227              3.22122           2027.72840        -104210.88625        -102183.15785        -102183.15785
+        60              30.00000           1476.35123        -196680.90005              3.22122           2248.76924        -104432.49576        -102183.72652        -102183.72652
+        70              35.00000           1681.09060        -205372.99330              3.22122           2560.62701        -104745.24950        -102184.62249        -102184.62249
+        80              40.00000           1311.60892        -205478.77512              3.22122           1997.83475        -104180.75041        -102182.91566        -102182.91566
+        90              45.00000           1462.92346        -204181.03324              3.22122           2228.31615        -104412.22031        -102183.90417        -102183.90417
+       100              50.00000           1539.29578        -198859.04071              3.22122           2344.64600        -104528.68395        -102184.03794        -102184.03794
+Loop time of 9.6242 on 2 procs for 100 steps with 512 atoms
+
+Performance: 0.449 ns/day, 53.468 hours/ns, 10.390 timesteps/s, 5.320 katom-step/s
+93.7% CPU use with 2 MPI tasks x no OpenMP threads
+
+MPI task timing breakdown:
+Section |  min time  |  avg time  |  max time  |%varavg| %total
+---------------------------------------------------------------
+Pair    | 7.5604     | 8.589      | 9.6176     |  35.1 | 89.24
+Neigh   | 0          | 0          | 0          |   0.0 |  0.00
+Comm    | 0.0049541  | 1.0335     | 2.062      | 101.2 | 10.74
+Output  | 0.00045514 | 0.00051265 | 0.00057017 |   0.0 |  0.01
+Modify  | 0.00029529 | 0.00029909 | 0.0003029  |   0.0 |  0.00
+Other   |            | 0.0009119  |            |       |  0.01
+
+Nlocal:            256 ave         256 max         256 min
+Histogram: 2 0 0 0 0 0 0 0 0 0
+Nghost:           2517 ave        2517 max        2517 min
+Histogram: 2 0 0 0 0 0 0 0 0 0
+Neighs:              0 ave           0 max           0 min
+Histogram: 2 0 0 0 0 0 0 0 0 0
+FullNghs:        42496 ave       42496 max       42496 min
+Histogram: 2 0 0 0 0 0 0 0 0 0
+
+Total # of neighbors = 84992
+Ave neighs/atom = 166
+Neighbor list builds = 0
+Dangerous builds = 0
+Total wall time: 0:00:09
